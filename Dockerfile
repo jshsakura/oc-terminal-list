@@ -27,11 +27,11 @@ RUN npm run build
 # ── Stage 2: python runtime ──────────────────────────────────────────────────
 FROM python:3.12-slim AS runtime
 
-# tmux: 필수. openssh-client: SSH 호스트. tini: PID 1 시그널/좀비 처리.
+# tmux: 필수. git: 터미널에서 저장소 작업. openssh-client: SSH 호스트. tini: PID 1 시그널/좀비 처리.
 # bcrypt/cryptography 휠 빌드용 build deps 는 설치 후 purge.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential gcc libffi-dev libssl-dev \
-        tmux bash openssh-client sqlite3 ca-certificates curl tini \
+        tmux bash git openssh-client sqlite3 ca-certificates curl tini \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
