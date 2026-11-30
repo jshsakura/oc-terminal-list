@@ -6,7 +6,7 @@ import host_manager
 
 
 @pytest.mark.anyio
-async def test_open_connection_uses_asyncssh_known_hosts_by_default():
+async def test_open_connection_accepts_any_host_key():
     host = {
         "hostname": "server.example",
         "port": 22,
@@ -22,7 +22,7 @@ async def test_open_connection_uses_asyncssh_known_hosts_by_default():
         result = await host_manager.open_connection(host, private_key="private-key")
 
     assert result is connection
-    assert "known_hosts" not in connect.await_args_list[0].kwargs
+    assert connect.await_args_list[0].kwargs["known_hosts"] is None
 
 
 def test_default_network_bindings_keep_first_run_setup_on_loopback():

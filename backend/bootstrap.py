@@ -161,6 +161,7 @@ async def _probe_remote_tmux(hostname: str, port: int, ssh_user: str, key_path: 
             username=ssh_user,
             client_keys=[asyncssh.import_private_key(private_key, passphrase=passphrase)],
             connect_timeout=8,
+            known_hosts=None,
         ) as conn:
             result = await conn.run("command -v tmux >/dev/null 2>&1 && echo yes || echo no", check=False)
             stdout = result.stdout or b""

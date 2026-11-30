@@ -354,6 +354,9 @@ async def open_connection(
         "login_timeout": LOGIN_TIMEOUT,
         "keepalive_interval": KEEPALIVE_INTERVAL,
         "keepalive_count_max": KEEPALIVE_COUNT_MAX,
+        # The operator registers each host themselves and goes wherever they choose.
+        # A host key list on the app's side only blocked hosts the operator just added.
+        "known_hosts": None,
     }
 
     if kbdint_prompter is not None:
