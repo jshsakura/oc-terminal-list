@@ -72,7 +72,7 @@ export default function MonitorView({ fleet, hosts = [], isVisible = true, narro
       </div>
 
       {fleet.machines.length > 0 && (
-        <div style={narrow ? S.machinesNarrow : S.machines}>
+        <div style={S.machines}>
           {fleet.machines.map((machine) => (
             <MachineCard
               key={machine.id}
@@ -125,10 +125,7 @@ const S = {
   statMark: { position: 'absolute', right: '-8px', bottom: '-10px', color: color.text, opacity: 0.07, display: 'flex', pointerEvents: 'none' },
   statKey: { fontSize: fontSize['11'], color: color.subtext },
   statValue: { fontFamily: font.sans, fontSize: fontSize['20'], fontWeight: fontWeight.semibold, fontVariantNumeric: 'tabular-nums', lineHeight: 1.2 },
-  machines: { display: 'grid', gap: space['2'], gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))' },
-  /* On a phone the cards scroll sideways instead of stacking a screen of them above the list. */
-  machinesNarrow: {
-    display: 'grid', gap: space['2'], gridAutoFlow: 'column', gridAutoColumns: 'minmax(220px, 78%)',
-    overflowX: 'auto', scrollSnapType: 'x mandatory', paddingBottom: '2px', scrollbarWidth: 'none',
-  },
+  /* Compact cards packed into a grid: two or three across on a phone, many on a desktop.
+     Never a sideways scroll. */
+  machines: { display: 'grid', gap: space['1.5'], gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 150px), 1fr))' },
 };

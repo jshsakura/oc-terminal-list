@@ -1248,6 +1248,7 @@ export const en = {
     machineProcess: 'Process',
     machineNoProcesses: 'No processes to display.',
     machineSwapShort: 'Swap',
+    machineMemShort: 'RAM',
     machineCoresShort: 'cores',
     monitorHint: 'Press a machine to see only its panes. This server also opens its details.',
     monitorUnreachableNote: 'No answer, so no figures are shown.',

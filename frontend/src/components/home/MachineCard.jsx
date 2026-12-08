@@ -45,17 +45,18 @@ export const formatBytes = (bytes) => {
   return `${Math.max(1, Math.round(bytes / 1024 ** 2))}M`;
 };
 
-/** One labelled bar. A bar compares at a glance in a grid of cards where donuts did not. */
-const Meter = ({ label, ratio, value }) => {
+/** One tiny gauge: label, percent, hairline bar. Three of these share one line. */
+const Meter = ({ label, ratio }) => {
   const clamped = Math.max(0, Math.min(1, ratio));
   const tone = memoryTone(clamped);
+  const pct = Math.round(clamped * 100);
   return (
     <div style={S.meter}>
       <div style={S.meterHead}>
         <span style={S.meterLabel}>{label}</span>
-        <span style={{ ...S.meterValue, color: clamped >= 0.75 ? tone : color.text }}>{value}</span>
+        <span style={{ ...S.meterValue, color: clamped >= 0.75 ? tone : color.text }}>{pct}%</span>
       </div>
-      <div role="meter" aria-label={label} aria-valuenow={Math.round(clamped * 100)} aria-valuemin={0} aria-valuemax={100} style={S.track}>
+      <div role="meter" aria-label={label} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} style={S.track}>
         <div style={{ ...S.fill, width: `${clamped * 100}%`, background: tone }} />
       </div>
     </div>
@@ -65,8 +66,12 @@ const Meter = ({ label, ratio, value }) => {
 const ratioOf = (used, total) => (total > 0 && used != null ? used / total : null);
 
 /**
- * Pressing a card picks that machine: the pane list narrows to it and its detail opens.
- * Pressing it again goes back to every machine.
+ * A compact card: name and pane count, then CPU / memory / swap as three small gauges on
+ * one line. Sizes and uptime are in the tooltip. Small enough that a fleet fits as a grid
+ * on a phone without scrolling sideways.
+ *
+ * Pressing a card picks that machine: the pane list narrows to it and, for this server,
+ * its detail opens. Pressing it again goes back to every machine.
  */
 const MachineCard = ({ machine, name, isLocal = false, selected = false, onSelect = null, t = null }) => {
   const label = (key, fallback) => t?.(key) || fallback;
@@ -77,51 +82,35 @@ const MachineCard = ({ machine, name, isLocal = false, selected = false, onSelec
   const uptime = formatUptime(machine?.uptimeSeconds, t);
   const Icon = isLocal ? Monitor : Server;
   const Tag = onSelect ? 'button' : 'div';
+  const details = reachable ? [
+    memory !== null && `${label('infoMemory', 'Memory')} ${formatBytes(machine.memUsed)} / ${formatBytes(machine.memTotal)}`,
+    swap !== null && `${label('machineSwapShort', 'Swap')} ${formatBytes(machine.swapUsed)} / ${formatBytes(machine.swapTotal)}`,
+    uptime && `${label('fleetUptime', 'up')} ${uptime}`,
+    machine?.cpus && `${machine.cpus} ${label('machineCoresShort', 'cores')}`,
+  ].filter(Boolean).join(' · ') : label('monitorUnreachableNote', 'No answer, so no figures are shown.');
 
   return (
     <Tag
       {...(onSelect ? { type: 'button', onClick: onSelect, 'aria-pressed': selected } : {})}
-      style={{ ...dashboardCardStyle({ padding: space['3'] }), ...S.card, ...(selected ? S.selected : null) }}
+      title={details}
+      style={{ ...dashboardCardStyle({ padding: `${space['1.5']} ${space['2']}` }), ...S.card, ...(selected ? S.selected : null) }}
     >
       <div style={S.head}>
-        <span style={S.tile}><Icon size={13} strokeWidth={2} /></span>
+        <Icon size={12} strokeWidth={2} style={S.icon} />
         <span style={S.name}>{name}</span>
         {reachable ? (
-          <span style={S.badge}>{machine?.paneCount ?? 0} {label('fleetPanes', 'panes')}</span>
+          <span style={S.badge}>{machine?.paneCount ?? 0}</span>
         ) : (
-          <span style={S.offline}>
-            <CloudOff size={11} strokeWidth={2} />
-            {label('fleetUnreachable', 'unreachable')}
-          </span>
+          <span style={S.offline}><CloudOff size={11} strokeWidth={2} />{label('fleetUnreachable', 'unreachable')}</span>
         )}
       </div>
 
-      {!reachable && (
-        <p style={S.unreachable}>
-          {label('monitorUnreachableNote', 'No answer, so no figures are shown.')}
-          {machine?.paneCount ? ` · ${machine.paneCount} ${label('fleetPanes', 'panes')}` : ''}
-        </p>
-      )}
-
       {/* No figures for a machine that did not answer — see the file comment. */}
-      {reachable && (
+      {reachable && (cpu !== null || memory !== null || swap !== null) && (
         <div style={S.meters}>
-          {cpu !== null && <Meter label="CPU" ratio={cpu} value={`${Math.round(cpu * 100)}%`} />}
-          {memory !== null && (
-            <Meter label={label('infoMemory', 'Memory')} ratio={memory}
-              value={`${formatBytes(machine.memUsed)} / ${formatBytes(machine.memTotal)}`} />
-          )}
-          {swap !== null && (
-            <Meter label={label('machineSwapShort', 'Swap')} ratio={swap}
-              value={`${formatBytes(machine.swapUsed)} / ${formatBytes(machine.swapTotal)}`} />
-          )}
-        </div>
-      )}
-
-      {reachable && (uptime || machine?.cpus) && (
-        <div style={S.facts}>
-          {uptime && <span>{label('fleetUptime', 'up')} {uptime}</span>}
-          {machine?.cpus ? <span>{machine.cpus} {label('machineCoresShort', 'cores')}</span> : null}
+          {cpu !== null && <Meter label="CPU" ratio={cpu} />}
+          {memory !== null && <Meter label={label('machineMemShort', 'MEM')} ratio={memory} />}
+          {swap !== null && <Meter label={label('machineSwapShort', 'Swap')} ratio={swap} />}
         </div>
       )}
     </Tag>
@@ -130,7 +119,7 @@ const MachineCard = ({ machine, name, isLocal = false, selected = false, onSelec
 
 const S = {
   card: {
-    display: 'flex', flexDirection: 'column', gap: space['2'], minWidth: 0,
+    display: 'flex', flexDirection: 'column', gap: space['1'], minWidth: 0,
     width: '100%', textAlign: 'left', font: 'inherit', color: color.text, boxSizing: 'border-box',
     transition: 'border-color 120ms, box-shadow 120ms',
   },
@@ -138,38 +127,31 @@ const S = {
     borderColor: color.accent,
     boxShadow: `0 0 0 1px ${color.accent}, 0 2px 10px color-mix(in srgb, ${color.accent} 18%, transparent)`,
   },
-  head: { display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 },
-  tile: {
-    width: '22px', height: '22px', flexShrink: 0,
-    display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
-    borderRadius: '5px', color: color.subtext,
-    background: `color-mix(in srgb, ${color.text} 7%, transparent)`,
-    border: `1px solid ${color.border}`, boxSizing: 'border-box',
-  },
+  head: { display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 },
+  icon: { color: color.subtext, flexShrink: 0 },
   name: {
-    flex: 1, fontSize: fontSize['12'], fontWeight: fontWeight.semibold, color: color.text,
+    flex: 1, fontSize: fontSize['11'], fontWeight: fontWeight.semibold, color: color.text,
     overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0,
   },
   badge: {
     flexShrink: 0, fontFamily: font.mono, fontSize: fontSize['10'], color: color.subtext,
-    padding: '1px 6px', borderRadius: '999px', background: `color-mix(in srgb, ${color.text} 7%, transparent)`,
+    minWidth: '16px', textAlign: 'center', padding: '0 5px', borderRadius: '999px',
+    background: `color-mix(in srgb, ${color.text} 8%, transparent)`,
   },
   offline: {
-    marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: '4px',
+    marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: '3px',
     fontSize: fontSize['10'], color: color.faint, whiteSpace: 'nowrap',
   },
-  unreachable: { margin: 0, fontSize: fontSize['11'], lineHeight: 1.5, color: color.muted },
-  meters: { display: 'flex', flexDirection: 'column', gap: space['1.5'] },
-  meter: { display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0 },
-  meterHead: { display: 'flex', justifyContent: 'space-between', gap: space['2'], fontSize: fontSize['10'] },
-  meterLabel: { color: color.subtext },
+  meters: { display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: space['1.5'] },
+  meter: { display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 },
+  meterHead: { display: 'flex', justifyContent: 'space-between', gap: '2px', fontSize: fontSize['10'], lineHeight: 1.2 },
+  meterLabel: { color: color.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   meterValue: { fontFamily: font.mono, whiteSpace: 'nowrap' },
   track: {
-    height: '5px', borderRadius: '999px', overflow: 'hidden',
+    height: '3px', borderRadius: '999px', overflow: 'hidden',
     background: `color-mix(in srgb, ${color.text} 10%, transparent)`,
   },
   fill: { height: '100%', borderRadius: '999px' },
-  facts: { display: 'flex', gap: space['3'], flexWrap: 'wrap', fontFamily: font.mono, fontSize: fontSize['10'], color: color.muted },
 };
 
 export default memo(MachineCard);
