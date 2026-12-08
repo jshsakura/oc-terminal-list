@@ -1,3 +1,4 @@
+import time
 import json
 import sqlite3
 from unittest.mock import AsyncMock, Mock
@@ -419,3 +420,40 @@ def test_other_agents_without_a_live_session_say_so(monkeypatch):
     assert probe.inspect_pane(10)["status"] == "unavailable"
     monkeypatch.setattr(probe, "find_agent", lambda pid: {"pid": 20, "agent": "Gemini CLI", "cwd": "/work"})
     assert probe.inspect_pane(10)["status"] == "unsupported"
+
+
+def test_grok_weekly_limit_comes_from_the_latest_billing_log_line(tmp_path):
+    log = tmp_path / "unified.jsonl"
+    line = lambda used, end: {"ts": "2026-12-08T21:55:48.034123Z", "msg": "billing: fetched credits config", "ctx": {
+        "config": {"creditUsagePercent": used, "currentPeriod": {"type": "USAGE_PERIOD_TYPE_WEEKLY", "end": end}}}}
+    write_log(log, [line(10, "2026-12-13T22:17:39.883+00:00"), {"msg": "other"},
+                    line(29, "2026-12-13T22:17:39.883+00:00")])
+    now = probe.iso_epoch("2026-12-09T00:00:00Z")
+    limits, updated = probe.grok_limits(log, now)
+    assert limits == [{"window_minutes": 10080, "remaining_percent": 71,
+                       "resets_at": probe.iso_epoch("2026-12-13T22:17:39.883+00:00")}]
+    assert updated == "2026-12-08T21:55:48.034Z"
+    assert probe.grok_limits(log, now + 7 * 86400) == ([], None)
+    assert probe.grok_limits(tmp_path / "missing.jsonl", now) == ([], None)
+
+
+def test_opencode_limits_need_a_record_written_by_the_running_process(tmp_path):
+    state = tmp_path / "quota-provider-state"
+    state.mkdir()
+    written = 2_000_000_000_000
+    (state / "zai-x.json").write_text(json.dumps({"providerId": "zai", "timestamp": written, "result": {"entries": [
+        {"label": "5h:", "percentRemaining": 94, "resetTimeIso": "2033-05-18T05:00:00Z"},
+        {"label": "MCP:", "percentRemaining": 100, "resetTimeIso": "2033-06-01T00:00:00Z"},
+    ]}}))
+    (state / "other.json").write_text(json.dumps({"providerId": "openai", "timestamp": written, "result": {"entries": [
+        {"label": "5h:", "percentRemaining": 10, "resetTimeIso": "2033-05-18T05:00:00Z"}]}}))
+    now = written / 1000
+    limits, updated = probe.opencode_quota(tmp_path, "zai-coding-plan", written - 1, now)
+    assert limits == [{"window_minutes": 300, "remaining_percent": 94,
+                       "resets_at": probe.iso_epoch("2033-05-18T05:00:00Z")}]
+    assert updated == time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now))
+    # Written before this process started: another run left it, nothing refreshes it.
+    assert probe.opencode_quota(tmp_path, "zai-coding-plan", written + 1, now) == ([], None)
+    # The window already reset.
+    assert probe.opencode_quota(tmp_path, "zai-coding-plan", written - 1, probe.iso_epoch("2033-05-19T00:00:00Z")) == ([], None)
+    assert probe.opencode_quota(tmp_path, None, written - 1, now) == ([], None)

@@ -360,6 +360,7 @@ def summarize_opencode(database: Path, cwd: str, since_ms: int) -> dict | None:
             cache = tokens.get("cache") if isinstance(tokens.get("cache"), dict) else {}
             context = total(tokens.get("input"), tokens.get("output"), cache.get("read"), cache.get("write"))
             result["model"] = result["model"] or text(message.get("modelID"))
+            result["provider"] = result.get("provider") or text(message.get("providerID"))
             result["effort"] = result["effort"] or text(message.get("variant"))
             if context:
                 result["context_tokens"] = context
@@ -367,9 +368,58 @@ def summarize_opencode(database: Path, cwd: str, since_ms: int) -> dict | None:
         return result
 
 
+def iso_epoch(value) -> float | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        from datetime import datetime
+        return datetime.fromisoformat(re.sub(r"(\.\d{6})\d+", r"\1", value).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
+QUOTA_WINDOWS = {"5h": FIVE_HOUR_MINUTES, "1d": 1440, "daily": 1440, "7d": WEEK_MINUTES,
+                 "week": WEEK_MINUTES, "weekly": WEEK_MINUTES, "monthly": 43200}
+
+
+def opencode_quota(cache: Path, provider: str | None, since_ms: int, now: float) -> tuple[list[dict], str | None]:
+    """Limits from the opencode-quota plugin, which rewrites this cache from inside the
+    running TUI every few minutes — the same live figure its sidebar shows.
+
+    Only a record written after this OpenCode process started counts: anything older was
+    left by another run and nothing is refreshing it. A window past its reset is dropped.
+    """
+    limits, updated = [], None
+    if not provider:
+        return limits, updated
+    for path in sorted((cache / "quota-provider-state").glob("*.json")):
+        data = read_json(path)
+        owner, stamp = data.get("providerId"), number(data.get("timestamp"))
+        result = data.get("result") if isinstance(data.get("result"), dict) else {}
+        if not isinstance(owner, str) or not provider.startswith(owner) or not stamp or stamp < since_ms:
+            continue
+        for entry in result.get("entries") or []:
+            if not isinstance(entry, dict):
+                continue
+            window = QUOTA_WINDOWS.get(str(entry.get("label", "")).rstrip(":").strip().lower())
+            remaining = number(entry.get("percentRemaining"))
+            resets = iso_epoch(entry.get("resetTimeIso"))
+            if window and remaining is not None and remaining <= 100 and resets and resets > now:
+                limits.append({"window_minutes": window, "remaining_percent": remaining, "resets_at": resets})
+                updated = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(stamp / 1000))
+    return limits, updated
+
+
 def opencode_usage(agent: dict) -> dict | None:
     home = opencode_home(agent["pid"])
-    return summarize_opencode(home / "opencode.db", agent["cwd"], process_started_ms(agent["pid"]))
+    started = process_started_ms(agent["pid"])
+    usage = summarize_opencode(home / "opencode.db", agent["cwd"], started)
+    if not usage:
+        return None
+    env = process_env(agent["pid"])
+    base = Path(env["XDG_CACHE_HOME"]) if env.get("XDG_CACHE_HOME") else Path(env.get("HOME", "/")) / ".cache"
+    limits, updated = opencode_quota(base / "opencode", usage.pop("provider", None), started, time.time())
+    return {**usage, "limits": limits, "limits_updated_at": updated}
 
 
 # --- Grok: active_sessions.json maps the live pid to its session directory ------------------
@@ -412,10 +462,34 @@ def summarize_grok(directory: Path, session_id: str) -> dict:
     return result
 
 
+def grok_limits(log: Path, now: float) -> tuple[list[dict], str | None]:
+    """Grok re-fetches its billing period while it runs and logs it: credit use and when
+    the period ends. The latest line is taken; a period that has already ended is dropped."""
+    if not log.is_file():
+        return [], None
+    found = None
+    for event in read_events(log):
+        if event.get("msg") == "billing: fetched credits config":
+            found = event
+    config = ((found or {}).get("ctx") or {}).get("config") if found else None
+    if not isinstance(config, dict):
+        return [], None
+    used = number(config.get("creditUsagePercent"))
+    period = config.get("currentPeriod") if isinstance(config.get("currentPeriod"), dict) else {}
+    window = {"USAGE_PERIOD_TYPE_WEEKLY": WEEK_MINUTES, "USAGE_PERIOD_TYPE_DAILY": 1440}.get(period.get("type"))
+    resets = iso_epoch(period.get("end"))
+    if used is None or used > 100 or not window or not resets or resets <= now:
+        return [], None
+    return [{"window_minutes": window, "remaining_percent": 100 - used, "resets_at": resets}], iso_time(found.get("ts"))
+
+
 def grok_usage(agent: dict) -> dict | None:
     home = agent_home(agent["pid"], "GROK_HOME", ".grok")
     found = grok_session_dir(home, agent["pid"])
-    return summarize_grok(found[1], found[0]) if found else None
+    if not found:
+        return None
+    limits, updated = grok_limits(home / "logs" / "unified.jsonl", time.time())
+    return {**summarize_grok(found[1], found[0]), "limits": limits, "limits_updated_at": updated}
 
 
 READERS = {"Claude Code": claude_usage, "OpenCode": opencode_usage, "Grok": grok_usage}
