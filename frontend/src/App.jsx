@@ -7,7 +7,6 @@ import useSettings from './hooks/useSettings';
 import useIdleScreen from './hooks/useIdleScreen';
 import IdleScreen from './components/IdleScreen';
 import { isRenderPaused, subscribeRenderPause } from './utils/renderPause';
-import useMobileViewMode from './hooks/useMobileViewMode';
 import useSelectionToCommandInput from './hooks/useSelectionToCommandInput';
 import { resolveMobileKeySets, activeMobileKeySet } from './utils/mobileKeySets';
 import { flushSync } from 'react-dom';
@@ -328,7 +327,8 @@ function App() {
   // 모바일에서는 실제 화면 분할 대신 새 빈 pane 을 sub-tab 으로 연다.
   // 반응형 뷰포트 — isMobile/viewportHeight state + 최신값 ref.
   const { isMobile, viewportHeight, isMobileRef: isMobileViewportRef } = useViewport();
-  const [mobileViewOnly, setMobileViewOnly] = useMobileViewMode();
+  // Select mode only (entered from "Copy selection"). Not persisted: a reload returns to input.
+  const [mobileViewOnly, setMobileViewOnly] = useState(false);
   const splitActivePane = useCallback((dir = 'h', targetTabId, targetPaneId) => {
     setTabs((prev) => splitPaneOp(prev, {
       dir, targetTabId, targetPaneId, activeTabId: activeTabIdRef.current,
@@ -879,8 +879,7 @@ function App() {
       setInputModePending(false);
     }
   });
-  /* Drag-select lives only in view mode, and any key flips the phone to input mode
-     (persisted) — "Copy selection" with nothing selected is the way back. */
+  /* Drag-select lives only in view mode, and any key flips the phone back to input mode — "Copy selection" with nothing selected is the way back. */
   const enterMobileSelectMode = useEvent(() => {
     flushSync(() => setMobileViewOnly(true));
     setNotification({ isOpen: true, message: t('mobileSelectionHint'), type: 'info' });
@@ -897,15 +896,6 @@ function App() {
   const openCommandInput = useEvent(() => {
     if (isMobile && mobileViewOnly) { enableMobileInput(true); return; }
     setCommandInputOpen(true);
-  });
-  const toggleMobileViewOnly = useEvent(() => {
-    if (inputModePendingRef.current) { return; }
-    if (mobileViewOnly) { enableMobileInput(); return; }
-    flushSync(() => {
-      setMobileViewOnly(true);
-      setCommandInputOpen(false);
-    });
-    document.activeElement?.blur?.();
   });
   const sendMobileKey = useEvent(async key => {
     if (inputModePendingRef.current) return;
@@ -1302,7 +1292,6 @@ function App() {
           <MobileToolbar
             viewOnly={mobileViewOnly}
             modePending={inputModePending}
-            onToggleViewOnly={toggleMobileViewOnly}
             onOpenSettings={() => { setCommandInputOpen(false); setSettingsInitialTab('mobile'); setIsSettingsOpen(true); }}
             keySets={resolveMobileKeySets(settings)}
             activeSetId={activeMobileKeySet(settings).id}

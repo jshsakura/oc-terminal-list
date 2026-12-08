@@ -84,7 +84,6 @@ const Pane = ({
   const [hover, setHover] = useState(false);
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [terminalReady, setTerminalReady] = useState(false);
-  const [watchUsage, setWatchUsage] = useState(null);
   // Declare isEmpty early — used in useEffect dependency arrays below (TDZ guard)
   const isEmpty = !pane.sessionId && !pane.hostId;
   // VNC pane — mode:'vnc' 로 활성화된 원격 데스크톱. TerminalHeader 없이 전체 영역 사용.
@@ -454,7 +453,6 @@ const Pane = ({
     (path) => onOpenTerminalAtFolder?.(path, pane.hostId || null, { tabId: tab?.id, paneId: pane.id }),
   );
   const handleTerminalRef = useEvent(handle => {
-    setWatchUsage(() => handle?.watchUsage || null);
     registerTerminal?.(pane.id, handle);
   });
   const handleTerminalBroadcast = useEvent((data) => onBroadcastData?.(pane.id, data));
@@ -689,7 +687,6 @@ const Pane = ({
           activeHostId={pane.hostId || null}
           gitContextPath={paneGitContext}
           paneInfo={paneInfo}
-          watchUsage={terminalReady ? watchUsage : null}
           onFileSelect={handleHeaderFileSelect}
           onFolderSelect={onFolderSelect}
           onOpenTerminalAtFolder={handleHeaderOpenTerminalAtFolder}

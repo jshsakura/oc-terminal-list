@@ -2,13 +2,13 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { authHeaders } from '../../../utils/auth';
 
 // Read once when the view opens, then only on refresh, like the system stats snapshot.
-export default function useLlmInfo(info, enabled, { currentOnly = false, onSnapshot } = {}) {
+export default function useLlmInfo(info, enabled) {
   const target = JSON.stringify([info?.tabType, info?.host?.id, info?.sessionId, info?.effectiveTmuxSession]);
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
   const [choice, setSelected] = useState(null);
-  const selected = !currentOnly && choice?.target === target ? choice : null;
+  const selected = choice?.target === target ? choice : null;
   const refreshRef = useRef(null);
   const hostId = info?.tabType === 'host' ? info.host?.id : null;
   const sessionId = info?.sessionId;
@@ -28,7 +28,6 @@ export default function useLlmInfo(info, enabled, { currentOnly = false, onSnaps
       setBusy(true);
       setError(null);
       const params = new URLSearchParams({ session_id: sessionId });
-      if (currentOnly) { params.set('current_only', 'true'); }
       if (hostId) {
         params.set('host_id', hostId);
         if (tmuxSession) { params.set('tmux_session', tmuxSession); }
@@ -45,13 +44,11 @@ export default function useLlmInfo(info, enabled, { currentOnly = false, onSnaps
         const next = await response.json();
         if (active) {
           setData(next);
-          onSnapshot?.(next);
           if (selected && next.process_id !== selected.pid) { setSelected(null); }
         }
       } catch (err) {
         if (active && err.name !== 'AbortError') {
           setError(err.message);
-          onSnapshot?.(null);
           setData(null);
         }
       } finally {
@@ -66,7 +63,7 @@ export default function useLlmInfo(info, enabled, { currentOnly = false, onSnaps
       controller?.abort();
       refreshRef.current = null;
     };
-  }, [enabled, sessionId, hostId, tmuxSession, selected, currentOnly, onSnapshot]);
+  }, [enabled, sessionId, hostId, tmuxSession, selected]);
 
   const refresh = useCallback(() => refreshRef.current?.(), []);
   const select = useCallback((id) => setSelected(id ? { id, pid: data?.process_id, target } : null), [data?.process_id, target, setSelected]);
