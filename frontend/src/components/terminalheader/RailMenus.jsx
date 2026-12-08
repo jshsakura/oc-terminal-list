@@ -61,7 +61,7 @@ const RailSubMenu = ({ anchor, ui, isMobile = false, onClose, t, children }) => 
         /* ⚠️ 160px 이던 시절 설명 줄이 세 줄씩 접혔다("셸을 끄고 새로 엽니다. / 여기서
            실행 중이던 작업은 / 모두 종료됩니다."). 헷갈리면 사고가 나는 자리라 설명을
            붙였는데, 그 설명이 읽기 어려우면 붙인 뜻이 없다. 높이·여백은 그대로 둔다. */
-        minWidth: '214px',
+        minWidth: isMobile ? '248px' : '214px',
         fontFamily: font.sans,
         opacity: measured ? 1 : 0,
         transition: 'opacity 120ms',
@@ -69,9 +69,13 @@ const RailSubMenu = ({ anchor, ui, isMobile = false, onClose, t, children }) => 
     >
       {isMobile && (
         <style>{`
+          /* One rhythm for every row: the same vertical padding whether or not a hint
+             line follows. A tall min-height with zero padding left plain rows floating
+             and hinted rows crammed. */
           .iterm-rail-submenu-mobile > button {
-            min-height: 42px !important;
-            padding: 0 12px !important;
+            min-height: 36px !important;
+            padding: 6px 12px !important;
+            gap: 10px !important;
             font-size: 13px !important;
           }
           .iterm-rail-submenu-mobile > button > svg {

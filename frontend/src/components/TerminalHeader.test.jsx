@@ -271,7 +271,7 @@ describe('TerminalHeader', () => {
 
     fireEvent.click(container.querySelector('[title="more"]'));
     const closeItem = screen.getByText('closeTerminal').closest('button');
-    expect(closeItem).toHaveStyle({ minHeight: '42px' });
+    expect(closeItem).toHaveStyle({ minHeight: '36px' });
   });
 
   it('opens the mobile screen dump action from the more menu', () => {
