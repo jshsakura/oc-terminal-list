@@ -7,8 +7,7 @@ import { tokens } from '../styles/tokens';
 import CardActionsMenu from './home/CardActionsMenu';
 import HostIcon from '../utils/hostIcons';
 import HomeSessions from './HomeSessions';
-import FleetBoard from './home/FleetBoard';
-import MachineInfo from './home/MachineInfo';
+import MonitorView from './home/MonitorView';
 import FirstRunGuide from './home/FirstRunGuide';
 import useFleet from '../hooks/useFleet';
 import useHostReorder from '../hooks/useHostReorder';
@@ -209,20 +208,8 @@ const HomeDashboard = ({
         )}
 
         {view === 'monitor' ? (
-          /* No section heading for the pane list: the tab above already carries the name. */
-          <div style={styles.monitor}>
-            <FleetBoard
-              targets={fleet.targets}
-              machines={fleet.machines}
-              hosts={hosts}
-              loading={fleet.loading}
-              error={fleet.error}
-              onRefresh={fleet.refresh}
-              onOpen={handleFleetOpen}
-              t={t}
-            />
-            <MachineInfo isVisible={isVisible} t={t} />
-          </div>
+          <MonitorView fleet={fleet} hosts={hosts} isVisible={isVisible} narrow={columns <= 1}
+            onOpen={handleFleetOpen} t={t} />
         ) : view === 'dashboard' ? (
           /* 대시보드 = 터미널 사용량(항상) + LLM(쓸 때만). 위의 범위 한 줄이 둘 다
              좁힌다 — 카드마다 기간을 두면 한 화면에서 7일과 30일을 비교하게 된다. */
@@ -733,7 +720,6 @@ const styles = {
   /* One row, always. Wrapping broke the track into two ragged pills on phones; if the
      labels ever outgrow the width the row scrolls instead. */
   viewSwitch: { ...segmentedTrackStyle(), flexWrap: 'nowrap', overflowX: 'auto', scrollbarWidth: 'none', flexShrink: 0 },
-  monitor: { display: 'flex', flexDirection: 'column', gap: space['4'], minWidth: 0 },
 };
 
 export default HomeDashboard;

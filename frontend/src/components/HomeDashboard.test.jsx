@@ -97,7 +97,8 @@ describe('HomeDashboard', () => {
     expect(screen.queryByRole('button', { name: 'Running' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Machine info' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Monitor' }));
-    expect(screen.getByText('Specifications')).toBeInTheDocument();
+    expect(screen.getByText('Working')).toBeInTheDocument();
+    expect(screen.getByText('Waiting for you')).toBeInTheDocument();
     expect(screen.queryByRole('switch')).not.toBeInTheDocument();
   });
 

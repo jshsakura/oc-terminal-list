@@ -83,8 +83,9 @@ describe('FleetBoard', () => {
         t={t}
       />,
     );
-    expect(screen.getByText('50%')).toBeTruthy();
-    expect(screen.getByText(`5${ko.unitDay}`)).toBeTruthy();
+    expect(screen.getByRole('meter', { name: ko.infoMemory })).toHaveAttribute('aria-valuenow', '50');
+    expect(screen.getByText('8.0G / 16G')).toBeTruthy();
+    expect(screen.getByText(`${ko.fleetUptime} 5${ko.unitDay}`)).toBeTruthy();
   });
 
   it('갱신 실패가 화면을 비우지 않는다', () => {
