@@ -174,6 +174,12 @@ const FleetBoard = ({
   onRefresh = null,
   onOpen = null,
   t = null,
+  /* The Monitor view draws its own selectable machine cards and its own refresh. */
+  showMachines = true,
+  /* Phone width: each row stacks into two lines so the title is not squeezed by the
+     memory, age and state columns. */
+  narrow = false,
+  heading = null,
 }) => {
   const label = (key, fallback) => t?.(key) || fallback;
   const hostName = (hostId) => hosts.find((h) => h.id === hostId)?.name || hostId;
@@ -186,7 +192,7 @@ const FleetBoard = ({
     <div style={S.wrap}>
       {/* Machines first. "What is running" is the list below; "can that box take it" is
           the question you ask right after, and both ride the same round trip. */}
-      {machines.length > 0 && (
+      {showMachines && machines.length > 0 && (
         <div style={S.machines}>
           {machines.map((machine) => (
             <MachineCard
@@ -203,7 +209,7 @@ const FleetBoard = ({
       <div style={S.head}>
         {/* The bare number read as a stray digit above the list — it needs to say what it
             counts. The tab label names the screen; this names the list. */}
-        <span style={S.countLabel}>{label('fleetPanes', 'panes')}</span>
+        <span style={S.countLabel}>{heading || label('fleetPanes', 'panes')}</span>
         <span style={S.count}>{rows.length}</span>
         {onRefresh && (
           <button
@@ -228,38 +234,55 @@ const FleetBoard = ({
             const age = formatAge(target.startedAt, t);
             const startedOn = formatStartedOn(target.startedAt);
             const mem = formatMem(target.memBytes);
+            const machineLabel = remote ? hostName(target.hostId) : label('thisMachine', 'local');
+            const title = target.title || target.command || target.tabName || '—';
+            const stateText = <span style={{ ...S.state, color: stateColor(state) }}>{stateLabel(state, label)}</span>;
             return (
               <button
                 type="button"
                 key={`${target.tabIndex}.${target.paneIndex}`}
-                style={S.row}
+                style={narrow ? { ...S.row, ...S.rowNarrow } : S.row}
                 onClick={() => onOpen?.(target)}
                 onMouseEnter={(e) => { e.currentTarget.style.background = S.rowHover; }}
                 onMouseLeave={(e) => { e.currentTarget.style.background = S.row.background; }}
               >
-                <span style={{ ...S.stateTile, ...toneTile(state) }}><Dot state={state} /></span>
-
-                <span style={S.addr}>{target.addr}</span>
-
-                <span style={S.main}>
-                  {/* The pane title is what an agent writes about its own work, so it
-                      beats the process name when both exist. */}
-                  <span style={S.title}>{target.title || target.command || target.tabName || '—'}</span>
-                  <span style={S.sub}>
-                    <span style={S.machineName}>
-                      {remote ? hostName(target.hostId) : label('thisMachine', 'local')}
+                {narrow ? (
+                  <>
+                    <span style={S.narrowTop}>
+                      <span style={{ ...S.stateTile, ...toneTile(state) }}><Dot state={state} /></span>
+                      <span style={S.addr}>{target.addr}</span>
+                      <span style={{ ...S.title, flex: 1, minWidth: 0 }}>{title}</span>
+                      {stateText}
                     </span>
-                    {target.cwd && <span style={S.path}>{shortPath(target.cwd)}</span>}
-                    {target.command && target.title && <span style={S.cmd}>{target.command}</span>}
-                    {startedOn && <span style={S.startedOn}>{startedOn}</span>}
-                  </span>
-                </span>
-
-                {/* Memory is blank when we could not measure it — a session showing 0
-                    would read as "this one is free", which is a different claim. */}
-                {mem && <span style={S.mem}>{mem}</span>}
-                {age && <span style={S.age}>{age}</span>}
-                <span style={{ ...S.state, color: stateColor(state) }}>{stateLabel(state, label)}</span>
+                    <span style={{ ...S.sub, ...S.narrowSub }}>
+                      <span style={S.machineName}>{machineLabel}</span>
+                      {target.cwd && <span style={S.path}>{shortPath(target.cwd)}</span>}
+                      {mem && <span style={S.mem}>{mem}</span>}
+                      {age && <span style={S.startedOn}>{age}</span>}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span style={{ ...S.stateTile, ...toneTile(state) }}><Dot state={state} /></span>
+                    <span style={S.addr}>{target.addr}</span>
+                    <span style={S.main}>
+                      {/* The pane title is what an agent writes about its own work, so it
+                          beats the process name when both exist. */}
+                      <span style={S.title}>{title}</span>
+                      <span style={S.sub}>
+                        <span style={S.machineName}>{machineLabel}</span>
+                        {target.cwd && <span style={S.path}>{shortPath(target.cwd)}</span>}
+                        {target.command && target.title && <span style={S.cmd}>{target.command}</span>}
+                        {startedOn && <span style={S.startedOn}>{startedOn}</span>}
+                      </span>
+                    </span>
+                    {/* Memory is blank when we could not measure it — a session showing 0
+                        would read as "this one is free", which is a different claim. */}
+                    {mem && <span style={S.mem}>{mem}</span>}
+                    {age && <span style={S.age}>{age}</span>}
+                    {stateText}
+                  </>
+                )}
               </button>
             );
           })}
@@ -314,6 +337,9 @@ const S = {
     color: color.text, textAlign: 'left', cursor: 'pointer', font: 'inherit',
     transition: 'background 120ms, border-color 120ms',
   },
+  rowNarrow: { flexDirection: 'column', alignItems: 'stretch', gap: '4px', padding: '8px 10px' },
+  narrowTop: { display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 },
+  narrowSub: { paddingLeft: '32px', flexWrap: 'wrap', rowGap: '2px' },
   rowHover: `color-mix(in srgb, ${color.surface1} var(--card-fill, 62%), transparent)`,
   stateTile: {
     width: '24px', height: '24px', flexShrink: 0,

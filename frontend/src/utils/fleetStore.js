@@ -7,18 +7,13 @@
  * request is the expensive one — filling remote status costs **one SSH round trip per
  * host** on the backend. So the timer is shared, not the result.
  *
- * Why it polls at all: remote panes are invisible to the backend's tmux watcher (it can
- * only see this machine's sessions), so their status is "unknown" until someone asks.
- * Asking on the user's behalf is the whole point — the alternative is a board that
- * lies quietly.
+ * It reads when a view opens and when the refresh button is pressed, never on a timer:
+ * each read is one SSH round trip per remote host, and a board left open should cost
+ * nothing. Same rule as the pane info panel and the machine snapshot.
  */
 import { authHeaders } from './auth';
 import { apiFetch } from './apiFetch';
-import { einkPollMs } from './einkMode';
 
-// Slow on purpose. Every tick is one SSH connection per remote host, and a board of
-// "who is working right now" is still useful at this resolution.
-export const FLEET_POLL_MS = 30000;
 // A subscriber arriving this soon after the last fetch reuses it instead of firing its
 // own (tab switches, remounts, a second board on screen).
 export const FLEET_FRESH_MS = 5000;
@@ -44,11 +39,9 @@ export const createFleetStore = ({
   fetcher = defaultFetcher,
   isHidden = () => (typeof document !== 'undefined' && document.hidden),
   now = () => Date.now(),
-  pollMs = FLEET_POLL_MS,
 } = {}) => {
   const subscribers = new Set();
   let state = { targets: [], machines: [], error: null, loading: false, ts: 0 };
-  let timer = null;
   let inFlight = null;
 
   const emit = () => {
@@ -80,24 +73,6 @@ export const createFleetStore = ({
     return inFlight;
   };
 
-  const tick = () => {
-    // Nothing to show and nobody looking — skip the round trip entirely rather than
-    // keeping a hidden tab talking to every host.
-    if (!subscribers.size || isHidden()) return;
-    run();
-  };
-
-  const arm = () => {
-    if (timer || !subscribers.size) return;
-    timer = setInterval(tick, einkPollMs(pollMs));
-  };
-
-  const disarm = () => {
-    if (!timer) return;
-    clearInterval(timer);
-    timer = null;
-  };
-
   return {
     getState: () => state,
     /** Force a fetch now, ignoring freshness — the refresh button. */
@@ -105,15 +80,9 @@ export const createFleetStore = ({
     subscribe(fn) {
       subscribers.add(fn);
       fn(state);
-      arm();
-      if (!state.ts || (now() - state.ts) > FLEET_FRESH_MS) run();
-      return () => {
-        subscribers.delete(fn);
-        if (!subscribers.size) disarm();
-      };
+      if (!isHidden() && (!state.ts || (now() - state.ts) > FLEET_FRESH_MS)) run();
+      return () => { subscribers.delete(fn); };
     },
-    /** Test seam: how many timers exist (must never exceed one). */
-    _timerCount: () => (timer ? 1 : 0),
   };
 };
 

@@ -1,39 +1,41 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { createFleetStore, FLEET_POLL_MS } from './fleetStore';
+import { createFleetStore } from './fleetStore';
 
 /**
  * 이 요청은 백엔드에서 **호스트당 SSH 한 번**이다. 그래서 잠글 것은 화면 내용이 아니라
- * "몇 번 나가는가" 다 — 마운트 수만큼 곱해지면 호스트가 그만큼 두들겨 맞는다.
+ * "몇 번 나가는가" 다 — 열 때 한 번, 새로고침 때 한 번. 시계로는 나가지 않는다.
  */
 describe('fleetStore', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  const make = (targets = [{ address: '1.1' }]) => {
+  const make = (targets = [{ address: '1.1' }], isHidden = () => false) => {
     const fetcher = vi.fn().mockResolvedValue({ targets, machines: [] });
-    return { fetcher, store: createFleetStore({ fetcher, isHidden: () => false, pollMs: 1000 }) };
+    return { fetcher, store: createFleetStore({ fetcher, isHidden }) };
   };
 
-  it('구독자가 여럿이어도 타이머는 하나다', async () => {
+  it('열 때 한 번 읽고, 열어 둔 채로는 다시 읽지 않는다', async () => {
     const { fetcher, store } = make();
-    const a = store.subscribe(() => {});
-    const b = store.subscribe(() => {});
-    const c = store.subscribe(() => {});
-    expect(store._timerCount()).toBe(1);
-    await vi.advanceTimersByTimeAsync(3000);
-    // 첫 구독의 즉시 조회 1회 + 틱 3회. 구독자 수와 무관하다.
-    expect(fetcher.mock.calls.length).toBeLessThanOrEqual(4);
-    a(); b(); c();
-    expect(store._timerCount()).toBe(0);
+    const off = store.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(10 * 60 * 1000);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    off();
   });
 
-  it('아무도 안 보면 아예 나가지 않는다', async () => {
-    const fetcher = vi.fn().mockResolvedValue({ targets: [], machines: [] });
-    const store = createFleetStore({ fetcher, isHidden: () => true, pollMs: 1000 });
+  it('새로고침은 신선도와 무관하게 다시 읽는다', async () => {
+    const { fetcher, store } = make();
+    const off = store.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    await store.refresh();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    off();
+  });
+
+  it('숨은 탭에서 열리면 나가지 않는다', async () => {
+    const { fetcher, store } = make([], () => true);
     const off = store.subscribe(() => {});
     await vi.advanceTimersByTimeAsync(5000);
-    // 구독 순간의 1회를 빼면 숨은 동안의 틱은 전부 건너뛴다.
-    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher).not.toHaveBeenCalled();
     off();
   });
 
@@ -41,7 +43,6 @@ describe('fleetStore', () => {
     const { fetcher, store } = make();
     const off1 = store.subscribe(() => {});
     await vi.advanceTimersByTimeAsync(0);
-    expect(fetcher).toHaveBeenCalledTimes(1);
     const off2 = store.subscribe(() => {});
     await vi.advanceTimersByTimeAsync(0);
     expect(fetcher).toHaveBeenCalledTimes(1);
@@ -52,10 +53,11 @@ describe('fleetStore', () => {
     const fetcher = vi.fn()
       .mockResolvedValueOnce({ targets: [{ address: '1.1' }], machines: [] })
       .mockRejectedValueOnce(new Error('boom'));
-    const store = createFleetStore({ fetcher, isHidden: () => false, pollMs: 1000 });
+    const store = createFleetStore({ fetcher, isHidden: () => false });
     const seen = [];
     const off = store.subscribe((s) => seen.push(s));
-    await vi.advanceTimersByTimeAsync(1500);
+    await vi.advanceTimersByTimeAsync(0);
+    await store.refresh();
     const last = seen[seen.length - 1];
     expect(last.targets).toEqual([{ address: '1.1' }]);
     expect(last.error).toBe('boom');
@@ -65,13 +67,9 @@ describe('fleetStore', () => {
   it('동시에 여러 번 불러도 한 번만 나간다', async () => {
     let resolve;
     const fetcher = vi.fn(() => new Promise((r) => { resolve = () => r({ targets: [], machines: [] }); }));
-    const store = createFleetStore({ fetcher, isHidden: () => false, pollMs: 1000 });
+    const store = createFleetStore({ fetcher, isHidden: () => false });
     store.refresh(); store.refresh(); store.refresh();
     expect(fetcher).toHaveBeenCalledTimes(1);
     resolve();
-  });
-
-  it('기본 주기는 SSH 비용에 맞춰 느리다', () => {
-    expect(FLEET_POLL_MS).toBeGreaterThanOrEqual(30000);
   });
 });

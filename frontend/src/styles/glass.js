@@ -22,8 +22,13 @@ const pick = (theme, key, fallback) => theme?.[key] || fallback;
  * 나가는 값이라 CSS 특이도로는 못 닿는다. `styles/glassFill.test.js` 가 그것을 막는다.
  * ⚠️ 액센트/위험색 **틴트**는 대상이 아니다. 그건 이미 불투명한 면 *위에* 얹는 색이라
  * 100% 로 만들면 글자를 덮는 색 블록이 된다. 이 var 는 **중립 면**(surface/base/mantle)만. */
+/* A menu's face leans toward the theme's base. surface0 alone is a flat grey in several
+   themes and floats over the terminal like a foreign panel; pulled toward base it reads as
+   the same material as the screen under it, in every theme. */
+const menuFace = (theme) => `color-mix(in srgb, ${pick(theme, 'surface0', ui.surface0)} var(--menu-face-mix, 55%), ${pick(theme, 'base', ui.base)})`;
+
 export const glassMenuStyle = (theme = {}, overrides = {}) => ({
-  background: `color-mix(in srgb, ${pick(theme, 'surface0', ui.surface0)} var(--glass-fill, 34%), transparent)`,
+  background: `color-mix(in srgb, ${menuFace(theme)} var(--glass-fill, 34%), transparent)`,
   border: `1px solid color-mix(in srgb, ${pick(theme, 'border', ui.border)} var(--glass-line, 24%), transparent)`,
   borderRadius: '8px',
   boxShadow: '0 6px 20px rgba(0,0,0,0.22), inset 0 1px 0 rgba(255,255,255,0.02)',

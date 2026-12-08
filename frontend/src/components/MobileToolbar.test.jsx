@@ -30,42 +30,26 @@ describe('MobileToolbar 양 끝 고정', () => {
 });
 
 describe('MobileToolbar quick input', () => {
-  it('keeps the highlighted Esc action immediately after view mode alongside the new quick bar', () => {
+  it('shows the Esc action only in select mode, with no view/input toggle', () => {
     const onAction = vi.fn();
-    const onToggleViewOnly = vi.fn();
     const onSendKey = vi.fn();
-    const { container, rerender } = render(<MobileToolbar language="en" viewOnly
-      onToggleViewOnly={onToggleViewOnly} onOpenSettings={vi.fn()} onAction={onAction} onSendKey={onSendKey} />);
-    const view = screen.getByRole('button', { name: 'Switch to input mode' });
-    const escape = screen.getByRole('button', { name: 'Return to the bottom with Esc and switch to input mode' });
-    expect([...container.querySelectorAll('button')].slice(0, 2)).toEqual([view, escape]);
-    expect(escape.style.background).not.toBe(screen.getByTitle('Exit copy selection').style.background);
-    expect(screen.getByTitle('Quick Input')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Choose quick bar set' })).toBeInTheDocument();
-    fireEvent.click(escape);
+    const name = 'Return to the bottom with Esc and switch to input mode';
+    const { rerender } = render(<MobileToolbar language="en" viewOnly onAction={onAction} onSendKey={onSendKey} />);
+    expect(screen.queryByRole('button', { name: /Switch to (input|view) mode/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name }));
     expect(onAction).toHaveBeenCalledExactlyOnceWith('escapeToInput');
     expect(onSendKey).not.toHaveBeenCalled();
-    expect(onToggleViewOnly).not.toHaveBeenCalled();
-    fireEvent.click(view);
-    expect(onToggleViewOnly).toHaveBeenCalledOnce();
-    rerender(<MobileToolbar language="en" onToggleViewOnly={onToggleViewOnly} />);
-    expect(screen.queryByRole('button', { name: 'Return to the bottom with Esc and switch to input mode' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Switch to view mode' })).toBeInTheDocument();
+    rerender(<MobileToolbar language="en" />);
+    expect(screen.queryByRole('button', { name })).toBeNull();
   });
 
-  it('blocks both view controls while returning from terminal history', () => {
+  it('blocks the Esc action while returning from terminal history', () => {
     const onAction = vi.fn();
-    const onToggleViewOnly = vi.fn();
-    render(<MobileToolbar language="en" viewOnly modePending
-      onToggleViewOnly={onToggleViewOnly} onAction={onAction} />);
-    const view = screen.getByRole('button', { name: 'Switch to input mode' });
+    render(<MobileToolbar language="en" viewOnly modePending onAction={onAction} />);
     const escape = screen.getByRole('button', { name: 'Return to the bottom with Esc and switch to input mode' });
-    expect(view).toBeDisabled();
     expect(escape).toBeDisabled();
-    fireEvent.click(view);
     fireEvent.click(escape);
     expect(onAction).not.toHaveBeenCalled();
-    expect(onToggleViewOnly).not.toHaveBeenCalled();
   });
 
   it('keeps quick input in view mode and puts settings in the keyboard popup', () => {
@@ -80,8 +64,8 @@ describe('MobileToolbar quick input', () => {
     expect(container.querySelector('.mobile-toolbar-scroll .lucide-settings')).toBeNull();
     const picker = screen.getByRole('button', { name: 'Choose quick bar set' });
     const buttons = [...container.querySelectorAll('button')];
-    expect(buttons[0]).toBe(picker);
-    expect(buttons[1]).toBe(screen.getByTitle('Quick Input'));
+    expect(buttons[1]).toBe(picker);
+    expect(buttons[2]).toBe(screen.getByTitle('Quick Input'));
     expect(picker.querySelector('.lucide-keyboard')).toBeInTheDocument();
     expect(picker.textContent).toBe('');
     fireEvent.click(picker);

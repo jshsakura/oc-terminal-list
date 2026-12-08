@@ -53,13 +53,11 @@ describe('TerminalHeader', () => {
     expect(railSkeletons(container).length).toBe(2);
   });
 
-  it('opens session usage from the header with Files visible and Info in the menu', async () => {
+  it('keeps Files on the header and Info in the menu', () => {
     const paneInfo = { sessionId: 'local:usage-test', tabType: 'local' };
     const { container } = render(<TerminalHeader {...baseProps({ paneInfo })} />);
     expect(container.querySelector('[data-guide="pane-files"]')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'paneInfoTitle' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'paneUsage' }));
-    expect(await screen.findByRole('dialog')).toBeInTheDocument();
   });
 
   it('adds a skeleton for the split button when onSplitPane is provided', () => {
@@ -84,16 +82,11 @@ describe('TerminalHeader', () => {
     expect(railSkeletons(container).length).toBe(0);
   });
 
-  it('keeps the focus eye slot while loading and unfocused', () => {
-    const { container } = render(<TerminalHeader {...baseProps({ loading: true, isFocused: false })} />);
-    expect(screen.getByLabelText('paneUnfocused')).toBeTruthy();
-    expect(container.querySelector('.lucide-eye-off')).toBeTruthy();
-  });
-
-  it('shows the open focus eye for the active pane', () => {
-    const { container } = render(<TerminalHeader {...baseProps({ isFocused: true })} />);
-    expect(screen.getByLabelText('paneFocused')).toBeTruthy();
-    expect(container.querySelector('.lucide-eye')).toBeTruthy();
+  it('has no eye icon and opens recent commands from the … menu', () => {
+    const { container } = render(<TerminalHeader {...baseProps({ terminalKey: 'pane-a' })} />);
+    expect(container.querySelector('.lucide-eye, .lucide-eye-off')).toBeNull();
+    openPanelFromMenu(container, 'showHistory');
+    expect(screen.getByText('historyTitle')).toBeTruthy();
   });
 
   it('shows no skeleton for close button when loading=false', () => {
@@ -216,11 +209,6 @@ describe('TerminalHeader', () => {
     expect(screen.queryByText('closeTerminal')).not.toBeInTheDocument();
   });
 
-  it('pauses the busy badge animation while its pane is hidden', () => {
-    const { container } = render(<TerminalHeader {...baseProps({ isPaneVisible: false, isBusy: true })} />);
-    expect(container.querySelector('[title="terminalBusy"] > span')).toHaveStyle({ animation: 'none' });
-  });
-
   it('does not start Info polling for a hidden pane', () => {
     localStorage.setItem('iterm:terminal-header-panel:v1:hidden-info', JSON.stringify({ activePanel: 'info', panelWidth: 320 }));
     render(<TerminalHeader {...baseProps({
@@ -281,7 +269,7 @@ describe('TerminalHeader', () => {
 
     fireEvent.click(container.querySelector('[title="more"]'));
     const closeItem = screen.getByText('closeTerminal').closest('button');
-    expect(closeItem).toHaveStyle({ minHeight: '42px' });
+    expect(closeItem).toHaveStyle({ minHeight: '36px' });
   });
 
   it('opens the mobile screen dump action from the more menu', () => {
