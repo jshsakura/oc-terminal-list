@@ -495,6 +495,27 @@ it('loads Recent commands once while browsing local history', async () => {
   expect(props.inputPreviewRef.current).toBeTypeOf('function');
 });
 
+it.each([false, true])('preserves the tmux polling interval during continuous output with preview=%s', async (showInputOnScroll) => {
+  vi.useFakeTimers();
+  let view;
+  let outputTimer;
+  try {
+    fetch.mockImplementation(async () => {
+      await new Promise(resolve => setTimeout(resolve, 100));
+      return { ok: true, json: async () => ({ available: true, history: 100, rows: 20, offset: 0 }) };
+    });
+    view = setup('normal', true, showInputOnScroll, undefined, true);
+    outputTimer = setInterval(() => view.listeners.write(), 20);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(fetch.mock.calls.every(([, options]) => options.method === 'GET')).toBe(true);
+  } finally {
+    clearInterval(outputTimer);
+    view?.unmount();
+    vi.useRealTimers();
+  }
+});
+
 it('keeps a slow recurring tmux refresh active in e-ink mode', async () => {
   vi.useFakeTimers();
   document.documentElement.setAttribute('data-eink', '1');
