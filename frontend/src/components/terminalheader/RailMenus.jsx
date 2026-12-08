@@ -159,7 +159,7 @@ const MenuBtn = ({ icon: Icon, onClick, children, hint = null, danger = false, d
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
-// CommandHistoryPopover — eye 아이콘 아래에 뜨는 작은 popover.
+// CommandHistoryPopover — ⋯ 메뉴의 '최근 명령' 으로 여는 작은 popover.
 // 세 개의 모드가 **같은 프레임**(위치/폭 고정, 내용만 교체) 안에서 돌아간다:
 //
 //  history  — 이 터미널의 최근 명령 (기본). 클릭 → 재전송, X → 개별 삭제, 휴지통 → 비우기.

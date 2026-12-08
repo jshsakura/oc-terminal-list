@@ -37,7 +37,7 @@ const Pane = ({
   pane, paneIndex = 0, hasBottomBorder = false, tab, hosts, allTabs = [], isMobile = false, isFocused, isMultiple, onFocus, onClose, onActivate,
   isActive, layoutSignal, settings, updateSettings, onPaneThemeChange, cwd,
   onFileSelect, onFolderSelect, onOpenTerminalAtFolder, onPaneCwdChange, onScreenDump,
-  onConfirm, onNotify, onResumeHostSession, onTerminateHostSession, busyTabIds, busyPaneIds,
+  onConfirm, onNotify, onResumeHostSession, onTerminateHostSession, busyTabIds,
   onPickHostPath = null, onPickLocalPath = null, onEditHost = null, onEditLocal = null, refreshHosts = null,
   localPicker = null, onLocalPickerClose = null, onLocalPickerPick = null,
   remotePickerHost = null, remotePickerSlot = null, onRemotePickerClose = null, onRemotePickerPick = null,
@@ -120,7 +120,6 @@ const Pane = ({
       setRefreshNonce((n) => n + 1);
     }
   }, [reloadSignal, isEmpty]);
-  const [terminalStatus, setTerminalStatus] = useState(null);
   /* 이 pane 이 호스트에 못 붙었나 — 헤더 레일의 로딩 스켈레톤을 멈출 기준.
      `!terminalReady` 만 보면 영영 안 붙는 pane 에서 **영원히 펄스**가 돈다. 실패를 아는데
      로딩 시늉을 계속하면 화면이 두 말을 하고, 사람은 움직이는 쪽을 믿는다. */
@@ -298,11 +297,9 @@ const Pane = ({
     }
   }, [effectiveThemeId]);
   const isLocal = !!pane.sessionId && !pane.hostId;
-  const isPaneBusy = !!busyPaneIds && busyPaneIds.has(pane.id) && !isEmpty;
 
   useEffect(() => {
     setTerminalReady(false);
-    setTerminalStatus(null);
   }, [isEmpty, pane.sessionId, pane.id, refreshNonce]);
 
   // 접속 완료 여부를 위로 보고 — TabBar 의 브로드캐스트/빠른입력/자동맞춤 버튼은
@@ -687,9 +684,7 @@ const Pane = ({
         {/* onCloseTerminal: 단일 pane(=곧 탭)·빈 pane 은 closeTab(유지/종료 선택 모달)으로 위임해
             오버레이+탭모달 이중 확인을 없앤다. 멀티 pane 만 인라인 오버레이로 해당 pane 세션 kill. */}
         <TerminalHeader
-          isFocused={isFocused}
           isPaneVisible={isActive}
-          showFocusEye={isMultiple}
           activeTabType={pane.hostId ? 'host' : 'local'}
           activeHostId={pane.hostId || null}
           gitContextPath={paneGitContext}
@@ -718,8 +713,6 @@ const Pane = ({
           paneCwd={livePaneCwd}
           onScreenDump={onScreenDump}
           onExtractPane={onExtractPane}
-          isBusy={isPaneBusy}
-          sessionStatus={terminalStatus}
           sessionTargets={sessionTargets}
           paneAddress={paneAddress}
           onCopyAddress={paneAddress ? handleCopyPaneTarget : null}
@@ -837,7 +830,6 @@ const Pane = ({
                 layoutSignal={`${layoutSignal}:${pane.id}`}
                 onTakeOver={bumpRefreshNonce}
                 onReadyChange={setTerminalReady}
-                onStatusChange={setTerminalStatus}
                 onClosePane={onCloseImmediate || onClose}
                 onRefresh={bumpRefreshNonce}
               />

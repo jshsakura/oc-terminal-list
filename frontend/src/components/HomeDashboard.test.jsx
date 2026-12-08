@@ -92,13 +92,13 @@ describe('HomeDashboard', () => {
     expect(onAddHost).toHaveBeenCalled();
   });
 
-  it('shows Machine info beside Dashboard with monitoring off', () => {
+  it('shows running panes and machine info together under one Monitor tab', () => {
     render(<HomeDashboard hosts={[]} t={mockT} />);
-    const button = screen.getByRole('button', { name: 'Machine info' });
-    expect(screen.getByRole('button', { name: 'Dashboard' }).compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    fireEvent.click(button);
-    expect(screen.getByRole('switch', { name: 'Live monitoring' })).toHaveAttribute('aria-checked', 'false');
+    expect(screen.queryByRole('button', { name: 'Running' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Machine info' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Monitor' }));
     expect(screen.getByText('Specifications')).toBeInTheDocument();
+    expect(screen.queryByRole('switch')).not.toBeInTheDocument();
   });
 
   it('opens a Fleet pane by its stable tab address', () => {
@@ -119,7 +119,7 @@ describe('HomeDashboard', () => {
       />
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Running' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Monitor' }));
     fireEvent.click(screen.getByText('12.1'));
 
     expect(onJumpPane).toHaveBeenCalledWith('tab-12', 'pane-12');

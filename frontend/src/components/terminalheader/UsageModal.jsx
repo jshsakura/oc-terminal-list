@@ -1,7 +1,6 @@
 import { Gauge } from 'lucide-react';
 import GlassModal from '../common/GlassModal';
 import { tokens } from '../../styles/tokens';
-import { dashboardCardStyle } from '../../styles/dashboardCard';
 import useLlmInfo from './info/useLlmInfo';
 import { formatLlmCount as count, formatLlmDate as date, llmStatusKey, llmLimitLabel } from './info/llmInfoFormat';
 
@@ -19,7 +18,7 @@ function Metric({ label, value, note, percent }) {
 }
 
 export default function UsageModal({ info, isOpen, onClose, ui, t, onSnapshot }) {
-  const { data, error } = useLlmInfo(info, isOpen, { currentOnly: true, poll: false, onSnapshot });
+  const { data, error } = useLlmInfo(info, isOpen, { currentOnly: true, onSnapshot });
   const usage = data?.usage;
   const context = usage?.context_tokens != null && usage?.context_window > 0
     ? Math.min(100, Math.round(usage.context_tokens / usage.context_window * 100)) : null;
@@ -29,8 +28,7 @@ export default function UsageModal({ info, isOpen, onClose, ui, t, onSnapshot })
 
   return <div style={themeVars}>
     <GlassModal isOpen={isOpen} onClose={onClose} title={t('paneUsageDetails')} titleIcon={Gauge}
-      closeTitle={t('close')} width="100%" maxWidth="640px" maxHeight="92%"
-      titleStyle={styles.title} panelStyle={{ background: color.base }} bodyStyle={styles.body}>
+      closeTitle={t('close')} maxWidth="560px" maxHeight="92%" bodyStyle={styles.body}>
       <div style={styles.identity}>
         <div style={styles.caption}>{t('infoLlmTitle')} · {name}</div>
         {usage && <>
@@ -68,20 +66,26 @@ export default function UsageModal({ info, isOpen, onClose, ui, t, onSnapshot })
   </div>;
 }
 
+// Same vocabulary as the other GlassModal dialogs (ToolsModal, VncSettingsModal): the panel
+// stays frosted glass, so nothing here paints an opaque background over it, and every
+// colour goes through the pane theme's --ui-* variables.
 const styles = {
-  title: { fontSize: fontSize['16'] },
-  body: { padding: space['4'], gap: space['4'], minHeight: 0, color: color.text, fontSize: fontSize['14'], lineHeight: 1.5, overflowWrap: 'anywhere' },
-  identity: { display: 'flex', flexDirection: 'column', gap: space['1'] },
-  model: { fontSize: fontSize['18'], fontWeight: fontWeight.semibold, overflowWrap: 'anywhere' },
-  metrics: { display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: space['3'] },
-  tokenMetrics: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 12rem), 1fr))', gap: space['3'] },
-  card: { ...dashboardCardStyle(), minWidth: 0, display: 'flex', flexDirection: 'column', gap: space['2'] },
-  caption: { color: color.subtext, fontSize: fontSize['13'], lineHeight: 1.5, margin: 0, overflowWrap: 'anywhere' },
-  value: { fontSize: fontSize['24'], fontWeight: fontWeight.semibold, fontVariantNumeric: 'tabular-nums', lineHeight: 1.25, overflowWrap: 'anywhere' },
-  track: { height: space['1.5'], borderRadius: radius.full, background: color.surface2, overflow: 'hidden' },
+  body: { padding: space['3'], gap: space['3'], minHeight: 0, color: color.text, fontSize: fontSize['12'], lineHeight: 1.5, overflowWrap: 'anywhere' },
+  identity: { display: 'flex', flexDirection: 'column', gap: space['0.5'] },
+  model: { fontSize: fontSize['14'], fontWeight: fontWeight.semibold, overflowWrap: 'anywhere' },
+  metrics: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 10rem), 1fr))', gap: space['2'] },
+  tokenMetrics: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 10rem), 1fr))', gap: space['2'] },
+  card: {
+    minWidth: 0, display: 'flex', flexDirection: 'column', gap: space['1'], padding: space['2'],
+    border: `1px solid ${color.border}`, borderRadius: radius.md,
+    background: `color-mix(in srgb, ${color.surface1} var(--modal-section-fill, 30%), transparent)`,
+  },
+  caption: { color: color.subtext, fontSize: fontSize['11'], lineHeight: 1.5, margin: 0, overflowWrap: 'anywhere' },
+  value: { fontSize: fontSize['16'], fontWeight: fontWeight.semibold, fontVariantNumeric: 'tabular-nums', lineHeight: 1.3, overflowWrap: 'anywhere' },
+  track: { height: space['1'], borderRadius: radius.full, background: color.surface2, overflow: 'hidden' },
   fill: { height: '100%', borderRadius: radius.full, background: color.accent },
-  updatedAt: { margin: `${space['2']} 0 0`, fontSize: fontSize['16'], fontWeight: fontWeight.semibold },
-  summary: { cursor: 'pointer', color: color.subtext, padding: `${space['2']} 0` },
-  details: { margin: 0, display: 'grid', gap: space['1'], fontSize: fontSize['13'] },
-  id: { margin: `0 0 ${space['2']}`, fontFamily: font.mono, overflowWrap: 'anywhere' },
+  updatedAt: { margin: 0, color: color.subtext, fontSize: fontSize['11'] },
+  summary: { cursor: 'pointer', color: color.subtext, fontSize: fontSize['12'], padding: `${space['1']} 0` },
+  details: { margin: 0, display: 'grid', gap: space['1'], fontSize: fontSize['11'] },
+  id: { margin: `0 0 ${space['1']}`, fontFamily: font.mono, overflowWrap: 'anywhere' },
 };

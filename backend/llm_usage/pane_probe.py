@@ -14,7 +14,14 @@ from pathlib import Path
 OUTPUT_MARKER = "ITL_LLM_PANE_JSON\n"
 MAX_LOG_BYTES = 2 * 1024 * 1024
 THREAD_ID = re.compile(r"^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
-AGENTS = {"codex": "Codex", "claude": "Claude Code", "gemini": "Gemini CLI", "opencode": "OpenCode"}
+AGENTS = {"codex": "Codex", "claude": "Claude Code", "gemini": "Gemini CLI", "opencode": "OpenCode",
+          "grok": "Grok"}
+SESSION_ID = re.compile(r"^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$")
+OPENCODE_ID = re.compile(r"^ses_[0-9A-Za-z]{8,64}$")
+MAX_TRANSCRIPT_BYTES = 256 * 1024 * 1024
+STATUS_FOOTER_LINES = 12
+WEEK_MINUTES = 10080
+FIVE_HOUR_MINUTES = 300
 
 
 def number(value):
@@ -136,18 +143,26 @@ def find_agent(pane_pid: int, proc_root: Path = Path("/proc")) -> dict | None:
     return found[0]
 
 
-def codex_home(pid: int) -> Path:
-    env = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+def process_env(pid: int) -> dict:
     values = {}
-    for entry in env:
+    for entry in Path(f"/proc/{pid}/environ").read_bytes().split(b"\0"):
         key, _, value = entry.partition(b"=")
-        if key in (b"CODEX_HOME", b"HOME"):
-            values[key] = os.fsdecode(value)
-    if values.get(b"CODEX_HOME"):
-        return Path(values[b"CODEX_HOME"]).resolve()
-    if values.get(b"HOME"):
-        return Path(values[b"HOME"]).resolve() / ".codex"
+        values[os.fsdecode(key)] = os.fsdecode(value)
+    return values
+
+
+def agent_home(pid: int, override: str, *home_parts: str) -> Path:
+    """The agent's state directory as the agent itself resolves it (from its own environment)."""
+    env = process_env(pid)
+    if env.get(override):
+        return Path(env[override]).resolve()
+    if env.get("HOME"):
+        return Path(env["HOME"]).resolve().joinpath(*home_parts)
     raise OSError("Agent home unavailable")
+
+
+def codex_home(pid: int) -> Path:
+    return agent_home(pid, "CODEX_HOME", ".codex")
 
 
 def candidates(home: Path, cwd: str) -> list[dict]:
@@ -211,6 +226,214 @@ def open_rollout(home: Path, pid: int) -> Path | None:
     return next(iter(paths)) if len(paths) == 1 else None
 
 
+def blank_usage(thread_id: str) -> dict:
+    return {"thread_id": thread_id, "model": None, "effort": None, "input_tokens": None,
+            "output_tokens": None, "context_tokens": None, "context_window": None,
+            "limits": [], "updated_at": None, "limits_updated_at": None}
+
+
+def iso_time(value):
+    """Trim sub-millisecond digits: browsers reject nanosecond ISO strings."""
+    if not isinstance(value, str):
+        return None
+    return re.sub(r"(\.\d{3})\d+", r"\1", value)[:64]
+
+
+def text(value, limit: int = 160):
+    return value[:limit] if isinstance(value, str) and value else None
+
+
+def total(*values):
+    present = [number(value) for value in values if number(value) is not None]
+    return sum(present) if present else None
+
+
+def inside(base: Path, path: Path) -> bool:
+    return path.resolve().is_relative_to(base.resolve())
+
+
+# --- Claude Code: ~/.claude/sessions/<pid>.json names the live session ---------------------
+
+def claude_transcript(home: Path, pid: int) -> tuple[str, Path] | None:
+    meta = json.loads((home / "sessions" / f"{pid}.json").read_text())
+    session_id = meta.get("sessionId") if isinstance(meta, dict) else None
+    if meta.get("pid") != pid or not isinstance(session_id, str) or not SESSION_ID.fullmatch(session_id):
+        return None
+    projects = home / "projects"
+    paths = [path for path in projects.glob(f"*/{session_id}.jsonl") if path.is_file() and inside(projects, path)]
+    if not paths:
+        return None
+    return session_id, max(paths, key=lambda path: path.stat().st_mtime)
+
+
+def summarize_claude(path: Path, session_id: str) -> dict:
+    if path.stat().st_size > MAX_TRANSCRIPT_BYTES:
+        raise ValueError("Transcript too large")
+    result = blank_usage(session_id)
+    seen = set()
+    input_sum = output_sum = 0
+    with path.open("rb") as stream:
+        for raw in stream:
+            if b'"usage"' not in raw or b'"assistant"' not in raw:
+                continue
+            try:
+                event = json.loads(raw)
+            except (ValueError, UnicodeError):
+                continue
+            message = event.get("message") if isinstance(event, dict) else None
+            if event.get("type") != "assistant" or not isinstance(message, dict):
+                continue
+            usage = message.get("usage")
+            if not isinstance(usage, dict):
+                continue
+            key = (message.get("id"), event.get("requestId"))
+            if key != (None, None) and key in seen:
+                continue
+            seen.add(key)
+            prompt = total(usage.get("input_tokens"), usage.get("cache_read_input_tokens"),
+                           usage.get("cache_creation_input_tokens")) or 0
+            output = number(usage.get("output_tokens")) or 0
+            input_sum += prompt
+            output_sum += output
+            result.update(context_tokens=prompt + output, updated_at=iso_time(event.get("timestamp")))
+            if text(message.get("model")) and message["model"] != "<synthetic>":
+                result["model"] = text(message["model"])
+    if seen:
+        result.update(input_tokens=input_sum, output_tokens=output_sum)
+    return result
+
+
+def claude_usage(agent: dict) -> dict | None:
+    home = agent_home(agent["pid"], "CLAUDE_CONFIG_DIR", ".claude")
+    found = claude_transcript(home, agent["pid"])
+    return summarize_claude(found[1], found[0]) if found else None
+
+
+# --- OpenCode: the newest top-level session in this cwd since the process started ----------
+
+def process_started_ms(pid: int) -> int:
+    ticks = int(Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19])
+    boot = next(int(line.split()[1]) for line in Path("/proc/stat").read_text().splitlines()
+                if line.startswith("btime "))
+    return int((boot + ticks / os.sysconf("SC_CLK_TCK")) * 1000)
+
+
+def opencode_home(pid: int) -> Path:
+    env = process_env(pid)
+    if env.get("XDG_DATA_HOME"):
+        return Path(env["XDG_DATA_HOME"]).resolve() / "opencode"
+    if env.get("HOME"):
+        return Path(env["HOME"]).resolve() / ".local" / "share" / "opencode"
+    raise OSError("Agent home unavailable")
+
+
+def summarize_opencode(database: Path, cwd: str, since_ms: int) -> dict | None:
+    if not database.is_file():
+        return None
+    with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=1) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA query_only=ON")
+        deadline = time.monotonic() + 2
+        conn.set_progress_handler(lambda: int(time.monotonic() > deadline), 1000)
+        row = conn.execute(
+            "SELECT id, tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write, "
+            "time_updated FROM session WHERE directory=? AND parent_id IS NULL AND time_archived IS NULL "
+            "AND time_updated>=? ORDER BY time_updated DESC LIMIT 1", (cwd, since_ms),
+        ).fetchone()
+        if not row or not OPENCODE_ID.fullmatch(row["id"]):
+            return None
+        result = blank_usage(row["id"])
+        result.update(
+            input_tokens=total(row["tokens_input"], row["tokens_cache_read"], row["tokens_cache_write"]),
+            output_tokens=total(row["tokens_output"], row["tokens_reasoning"]),
+            updated_at=number(row["time_updated"]),
+        )
+        for (raw,) in conn.execute("SELECT data FROM message WHERE session_id=? ORDER BY time_created DESC LIMIT 20",
+                                   (row["id"],)):
+            try:
+                message = json.loads(raw)
+            except (ValueError, TypeError):
+                continue
+            tokens = message.get("tokens") if isinstance(message, dict) else None
+            if message.get("role") != "assistant" or not isinstance(tokens, dict):
+                continue
+            cache = tokens.get("cache") if isinstance(tokens.get("cache"), dict) else {}
+            context = total(tokens.get("input"), tokens.get("output"), cache.get("read"), cache.get("write"))
+            result["model"] = result["model"] or text(message.get("modelID"))
+            result["effort"] = result["effort"] or text(message.get("variant"))
+            if context:
+                result["context_tokens"] = context
+                break
+        return result
+
+
+def opencode_usage(agent: dict) -> dict | None:
+    home = opencode_home(agent["pid"])
+    return summarize_opencode(home / "opencode.db", agent["cwd"], process_started_ms(agent["pid"]))
+
+
+# --- Grok: active_sessions.json maps the live pid to its session directory ------------------
+
+def grok_session_dir(home: Path, pid: int) -> tuple[str, Path] | None:
+    registry = json.loads((home / "active_sessions.json").read_text())
+    rows = registry.get("sessions") if isinstance(registry, dict) else registry
+    matches = [row for row in rows or [] if isinstance(row, dict) and row.get("pid") == pid]
+    if len(matches) != 1:
+        return None
+    session_id = matches[0].get("session_id")
+    if not isinstance(session_id, str) or not SESSION_ID.fullmatch(session_id):
+        return None
+    sessions = home / "sessions"
+    paths = [path for path in sessions.glob(f"*/{session_id}") if path.is_dir() and inside(sessions, path)]
+    return (session_id, paths[0]) if len(paths) == 1 else None
+
+
+def read_json(path: Path) -> dict:
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def summarize_grok(directory: Path, session_id: str) -> dict:
+    result = blank_usage(session_id)
+    usage = read_json(directory / "usage.json").get("session")
+    signals = read_json(directory / "signals.json")
+    summary = read_json(directory / "summary.json")
+    if isinstance(usage, dict):
+        result.update(input_tokens=number(usage.get("inputTokens")), output_tokens=number(usage.get("outputTokens")))
+        result["model"] = text(usage.get("primaryModelId"))
+    result.update(context_tokens=number(signals.get("contextTokensUsed")),
+                  context_window=number(signals.get("contextWindowTokens")))
+    result["model"] = text(summary.get("current_model_id")) or result["model"]
+    result["effort"] = text(summary.get("reasoning_effort"))
+    result["updated_at"] = iso_time(summary.get("updated_at"))
+    return result
+
+
+def grok_usage(agent: dict) -> dict | None:
+    home = agent_home(agent["pid"], "GROK_HOME", ".grok")
+    found = grok_session_dir(home, agent["pid"])
+    return summarize_grok(found[1], found[0]) if found else None
+
+
+READERS = {"Claude Code": claude_usage, "OpenCode": opencode_usage, "Grok": grok_usage}
+
+
+def inspect_other(agent: dict, base: dict, current_only: bool) -> dict:
+    reader = READERS.get(agent["agent"])
+    if not reader:
+        return {**base, "status": "unsupported"}
+    try:
+        usage = reader(agent)
+    except FileNotFoundError:
+        usage = None
+    if usage:
+        return {**base, "status": "ready", "match": "process", "usage": usage}
+    return {**base, "status": "session_unmatched" if current_only else "unavailable"}
+
+
 def inspect_pane(pane_pid: int, thread_id: str | None = None, expected_pid: int | None = None,
                  pane_title: str = "", current_only: bool = False) -> dict:
     try:
@@ -219,7 +442,7 @@ def inspect_pane(pane_pid: int, thread_id: str | None = None, expected_pid: int 
             return {"status": "no_agent"}
         base = {"agent": agent["agent"], "process_id": agent["pid"]}
         if agent["agent"] != "Codex":
-            return {**base, "status": "unsupported"}
+            return inspect_other(agent, base, current_only)
         home = codex_home(agent["pid"])
         rows = candidates(home, agent["cwd"])
         visible_rows = [{key: row[key] for key in ("id", "model", "updated_at")} for row in rows]
@@ -246,13 +469,16 @@ def inspect_pane(pane_pid: int, thread_id: str | None = None, expected_pid: int 
         return {"status": "unavailable"}
 
 
-def apply_status_limit(result: dict, screen: str) -> dict:
-    if result.get("status") != "ready" or result.get("agent") != "Codex":
-        return result
-    if result.get("match") not in {"process", "title"}:
-        return result
+CLAUDE_LIMIT = r"(?<![\w.]){label}\s?(\d{{1,3}})%\s?(?:\((\d+d)?(\d+h)?(\d+m)?\))?"
+
+
+def footer(screen: str) -> list[str]:
+    return screen.splitlines()[-STATUS_FOOTER_LINES:]
+
+
+def codex_screen_limits(screen: str) -> list[dict] | None:
     matches = []
-    for line in screen.splitlines()[-12:]:
+    for line in footer(screen):
         match = re.fullmatch(
             r"\s*GPT-\S+[^\n]* · Context \d+% used · [^\n]* · weekly (\d{1,3})% left(?: · [^\n]*)?\s*",
             line, re.IGNORECASE,
@@ -260,10 +486,58 @@ def apply_status_limit(result: dict, screen: str) -> dict:
         if match and 0 <= int(match[1]) <= 100:
             matches.append(int(match[1]))
     if len(matches) != 1:
+        return None
+    return [{"window_minutes": WEEK_MINUTES, "remaining_percent": matches[0], "resets_at": None}]
+
+
+def countdown(match: re.Match, now: float) -> float | None:
+    parts = [int(group[:-1]) if group else 0 for group in match.groups()[1:]]
+    if not any(match.groups()[1:]):
+        return None
+    days, hours, minutes = parts
+    return now + days * 86400 + hours * 3600 + minutes * 60
+
+
+def claude_screen_limits(screen: str, now: float) -> list[dict] | None:
+    """Claude Code keeps no rate-limit record on disk; only its status line shows 5h/7d use.
+
+    Both windows must appear on one footer line, and only one such line may exist, so a
+    stray "5h 10%" in program output is never read as a limit.
+    """
+    found = []
+    for line in footer(screen):
+        five = re.search(CLAUDE_LIMIT.format(label="5h"), line)
+        week = re.search(CLAUDE_LIMIT.format(label="7d"), line)
+        if five and week:
+            found.append((five, week))
+    if len(found) != 1:
+        return None
+    limits = []
+    for match, minutes in zip(found[0], (FIVE_HOUR_MINUTES, WEEK_MINUTES)):
+        used = int(match[1])
+        if used > 100:
+            return None
+        limits.append({"window_minutes": minutes, "remaining_percent": 100 - used,
+                       "resets_at": countdown(match, now)})
+    return limits
+
+
+def apply_status_limit(result: dict, screen: str) -> dict:
+    if result.get("status") != "ready" or result.get("match") not in {"process", "title"}:
         return result
+    agent = result.get("agent")
+    if agent == "Codex":
+        limits = codex_screen_limits(screen)
+    elif agent == "Claude Code":
+        limits = claude_screen_limits(screen, time.time())
+    else:
+        return result
+    if not limits:
+        return result
+    replaced = {limit["window_minutes"] for limit in limits}
     usage = dict(result["usage"])
-    usage["limits"] = [dict(limit) for limit in usage.get("limits", []) if limit.get("window_minutes") != 10080]
-    usage["limits"].append({"window_minutes": 10080, "remaining_percent": matches[0], "resets_at": None})
+    usage["limits"] = [dict(limit) for limit in usage.get("limits", []) if limit.get("window_minutes") not in replaced]
+    usage["limits"].extend(limits)
     usage["limits_updated_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     usage["limits_source"] = "terminal_status"
     return {**result, "usage": usage}

@@ -66,7 +66,7 @@ export default function UsageButton({ info, isPaneVisible, active, disabled, ui,
     if (!tooltipOpen) { setFallbackOpened(false); }
     else if (needsFallback) { setFallbackOpened(true); }
   }, [tooltipOpen, needsFallback]);
-  const { data, error } = useLlmInfo(info, tooltipOpen && fallbackOpened, { currentOnly: true, poll: false, onSnapshot });
+  const { data, error } = useLlmInfo(info, tooltipOpen && fallbackOpened, { currentOnly: true, onSnapshot });
   const used = live ? 100 - live.remaining : weekly ? weekly.used : weeklyLimitUsed(data?.usage);
   const description = used === null ? t('paneWeeklyUnknown') : t('paneWeeklyUsed').replace('{n}', used);
   const id = useId();

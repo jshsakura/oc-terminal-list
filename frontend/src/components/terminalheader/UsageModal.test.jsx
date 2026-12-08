@@ -19,12 +19,11 @@ const modal = (id, extra = {}) => <UsageModal info={info(id)} isOpen onClose={vi
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe('session usage', () => {
-  it('places session usage immediately after recent commands and keeps the Info panel open after Escape', async () => {
+  it('shows session usage in the rail and keeps the Info panel open after Escape', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url) => response(String(url).includes('/llm-usage/pane') ? ready : {})));
     const view = render(<TerminalHeader settings={{ theme: 'default' }} t={t} paneInfo={info('header-a')} terminalKey="header-a" />);
-    const historyButton = screen.getByRole('button', { name: '최근 명령 보기', exact: true });
+    expect(screen.queryByRole('button', { name: '최근 명령 보기', exact: true })).toBeNull();
     const usageButton = screen.getByRole('button', { name: '사용량', exact: true });
-    expect(historyButton.parentElement.nextElementSibling).toBe(usageButton);
     expect(usageButton).toHaveTextContent('');
     expect(usageButton.querySelector('svg circle')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: t('more') }));

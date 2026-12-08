@@ -305,3 +305,117 @@ def test_remote_current_only_option_reaches_the_remote_probe(api, monkeypatch):
     assert response.json()["status"] == "session_unmatched"
     assert "--current-only" in run.call_args.args[2]
     assert r"#{pane_pid}\t#{pane_title}" in run.call_args.kwargs["stdin_data"]
+
+
+CLAUDE_ID = "22222222-3333-4444-5555-666666666666"
+
+
+def claude_turn(message_id, prompt, cached, output, model="claude-test", timestamp="2026-12-01T00:00:00Z"):
+    return {"type": "assistant", "requestId": f"req-{message_id}", "timestamp": timestamp, "message": {
+        "id": message_id, "model": model,
+        "usage": {"input_tokens": prompt, "cache_read_input_tokens": cached,
+                  "cache_creation_input_tokens": 0, "output_tokens": output},
+    }}
+
+
+def test_claude_live_session_comes_from_its_pid_file(tmp_path):
+    (tmp_path / "sessions").mkdir()
+    (tmp_path / "sessions/42.json").write_text(json.dumps({"pid": 42, "sessionId": CLAUDE_ID}))
+    path = tmp_path / f"projects/-work/{CLAUDE_ID}.jsonl"
+    write_log(path, [claude_turn("m1", 10, 90, 5), claude_turn("m1", 10, 90, 5),
+                     {"type": "user", "message": {"content": "never-return-this"}},
+                     claude_turn("m2", 20, 180, 7, model="claude-next", timestamp="2026-12-01T00:01:00.123456Z")])
+    session_id, found = probe.claude_transcript(tmp_path, 42)
+    result = probe.summarize_claude(found, session_id)
+    assert result["thread_id"] == CLAUDE_ID
+    assert result["input_tokens"] == 300
+    assert result["output_tokens"] == 12
+    assert result["context_tokens"] == 207
+    assert result["model"] == "claude-next"
+    assert result["updated_at"] == "2026-12-01T00:01:00.123Z"
+    assert "never-return-this" not in json.dumps(result)
+
+
+def test_claude_pid_file_for_another_process_is_ignored(tmp_path):
+    (tmp_path / "sessions").mkdir()
+    (tmp_path / "sessions/42.json").write_text(json.dumps({"pid": 43, "sessionId": CLAUDE_ID}))
+    assert probe.claude_transcript(tmp_path, 42) is None
+
+
+def test_claude_status_line_limits_need_both_windows_on_one_line():
+    footer = "  Opus 5.5 │ ███░ 22% │ 5h 2% (4h42m) 7d 12% (5d1h)"
+    limits = probe.claude_screen_limits("output 5h 90%\n" + footer, 1000)
+    assert limits == [{"window_minutes": 300, "remaining_percent": 98, "resets_at": 1000 + 4 * 3600 + 42 * 60},
+                      {"window_minutes": 10080, "remaining_percent": 88, "resets_at": 1000 + 5 * 86400 + 3600}]
+    assert probe.claude_screen_limits("build 5h 90% done", 1000) is None
+    assert probe.claude_screen_limits(footer + "\n" + footer, 1000) is None
+
+
+def test_claude_screen_limits_reach_the_result():
+    result = {"status": "ready", "match": "process", "agent": "Claude Code", "usage": {"limits": []}}
+    updated = probe.apply_status_limit(result, "5h14%(1h) 7d40%")
+    assert [limit["remaining_percent"] for limit in updated["usage"]["limits"]] == [86, 60]
+    assert updated["usage"]["limits_source"] == "terminal_status"
+
+
+def make_opencode(path, sessions, messages=()):
+    with sqlite3.connect(path) as conn:
+        conn.execute("CREATE TABLE session (id TEXT, directory TEXT, parent_id TEXT, time_archived INTEGER, "
+                     "tokens_input INTEGER, tokens_output INTEGER, tokens_reasoning INTEGER, "
+                     "tokens_cache_read INTEGER, tokens_cache_write INTEGER, time_updated INTEGER)")
+        conn.execute("CREATE TABLE message (session_id TEXT, time_created INTEGER, data TEXT)")
+        conn.executemany("INSERT INTO session VALUES (?,?,?,?,?,?,?,?,?,?)", sessions)
+        conn.executemany("INSERT INTO message VALUES (?,?,?)", messages)
+
+
+def test_opencode_reads_newest_top_level_session_since_process_start(tmp_path):
+    database = tmp_path / "opencode.db"
+    last = {"role": "assistant", "modelID": "glm-test", "variant": "high",
+            "tokens": {"input": 30, "output": 5, "cache": {"read": 60, "write": 5}}}
+    make_opencode(database, [
+        ("ses_oldsession01", "/work", None, None, 1, 1, 0, 0, 0, 100),
+        ("ses_childsession", "/work", "ses_currentses01", None, 9, 9, 0, 0, 0, 900),
+        ("ses_otherdir0001", "/else", None, None, 9, 9, 0, 0, 0, 900),
+        ("ses_currentses01", "/work", None, None, 100, 10, 2, 400, 50, 500),
+    ], [("ses_currentses01", 1, json.dumps(last)),
+        ("ses_currentses01", 2, json.dumps({"role": "assistant", "tokens": {"input": 0, "output": 0, "cache": {}}}))])
+    result = probe.summarize_opencode(database, "/work", 200)
+    assert result["thread_id"] == "ses_currentses01"
+    assert result["input_tokens"] == 550
+    assert result["output_tokens"] == 12
+    assert result["context_tokens"] == 100
+    assert (result["model"], result["effort"]) == ("glm-test", "high")
+    assert probe.summarize_opencode(database, "/work", 600) is None
+
+
+GROK_ID = "01a22ac3-e70a-72c1-9524-b1e1fb543657"
+
+
+def test_grok_session_is_found_through_the_active_registry(tmp_path):
+    directory = tmp_path / "sessions/%2Fwork" / GROK_ID
+    directory.mkdir(parents=True)
+    (tmp_path / "active_sessions.json").write_text(json.dumps(
+        [{"session_id": GROK_ID, "pid": 42, "pid_start": 1, "cwd": "/work", "opened_at": "x"}]))
+    (directory / "usage.json").write_text(json.dumps({"session": {
+        "inputTokens": 1000, "outputTokens": 20, "primaryModelId": "grok-build"}}))
+    (directory / "signals.json").write_text(json.dumps({"contextTokensUsed": 200, "contextWindowTokens": 256000}))
+    (directory / "summary.json").write_text(json.dumps({
+        "current_model_id": "grok-4.7", "reasoning_effort": "high",
+        "updated_at": "2026-12-08T21:53:33.741232132Z", "last_recap": "never-return-this"}))
+    session_id, found = probe.grok_session_dir(tmp_path, 42)
+    result = probe.summarize_grok(found, session_id)
+    assert (result["input_tokens"], result["output_tokens"]) == (1000, 20)
+    assert (result["context_tokens"], result["context_window"]) == (200, 256000)
+    assert (result["model"], result["effort"]) == ("grok-4.7", "high")
+    assert result["updated_at"] == "2026-12-08T21:53:33.741Z"
+    assert "never-return-this" not in json.dumps(result)
+    assert probe.grok_session_dir(tmp_path, 43) is None
+
+
+def test_other_agents_without_a_live_session_say_so(monkeypatch):
+    monkeypatch.setattr(probe, "find_agent", lambda pid: {"pid": 20, "agent": "Grok", "cwd": "/work"})
+    monkeypatch.setitem(probe.READERS, "Grok", lambda agent: None)
+    assert probe.inspect_pane(10, current_only=True)["status"] == "session_unmatched"
+    assert probe.inspect_pane(10)["status"] == "unavailable"
+    monkeypatch.setattr(probe, "find_agent", lambda pid: {"pid": 20, "agent": "Gemini CLI", "cwd": "/work"})
+    assert probe.inspect_pane(10)["status"] == "unsupported"

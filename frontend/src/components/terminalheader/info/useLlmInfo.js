@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { authHeaders } from '../../../utils/auth';
-import { einkPollMs } from '../../../utils/einkMode';
 
-export default function useLlmInfo(info, enabled, { currentOnly = false, poll = true, onSnapshot } = {}) {
+// Read once when the view opens, then only on refresh, like the system stats snapshot.
+export default function useLlmInfo(info, enabled, { currentOnly = false, onSnapshot } = {}) {
   const target = JSON.stringify([info?.tabType, info?.host?.id, info?.sessionId, info?.effectiveTmuxSession]);
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
@@ -61,14 +61,12 @@ export default function useLlmInfo(info, enabled, { currentOnly = false, poll = 
     };
     refreshRef.current = load;
     load();
-    const timer = poll ? setInterval(load, einkPollMs(30000)) : null;
     return () => {
       active = false;
       controller?.abort();
-      clearInterval(timer);
       refreshRef.current = null;
     };
-  }, [enabled, sessionId, hostId, tmuxSession, selected, currentOnly, poll, onSnapshot]);
+  }, [enabled, sessionId, hostId, tmuxSession, selected, currentOnly, onSnapshot]);
 
   const refresh = useCallback(() => refreshRef.current?.(), []);
   const select = useCallback((id) => setSelected(id ? { id, pid: data?.process_id, target } : null), [data?.process_id, target, setSelected]);

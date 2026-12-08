@@ -5,7 +5,7 @@ import {
   Info, Server, Monitor, Terminal as TerminalIcon, Anchor, Copy, Check, Wifi, KeyRound,
   ExternalLink, MoreHorizontal,
   GripVertical, Columns2, Rows2,
-  Eye, EyeOff,
+  History,
   XCircle, Zap, RotateCw, FolderSymlink, FolderPlus,
 } from 'lucide-react';
 import { tokens } from '../styles/tokens';
@@ -35,13 +35,11 @@ import {
 const { color, font, fontSize, fontWeight, space, radius } = tokens;
 
 const TerminalHeader = ({
-  isFocused = false, // pane 포커스 여부 — 사이드바 하단 눈 아이콘 (Eye/EyeOff) 으로 표시.
   /* Is this pane on screen (i.e. its tab is active)? Gates git polling: every
      tab's PaneGrid stays mounted, so without this the invisible tabs each keep
      hammering /api/git/status — 80% of all HTTP on this deployment. */
   isPaneVisible = true,
   watchUsage,
-  showFocusEye = false, // legacy hint; focus eye now keeps a stable slot for every live terminal.
   activeTabType,    // 'local' | 'host' | null
   activeHostId = null,
   gitContextPath = '',
@@ -80,10 +78,6 @@ const TerminalHeader = ({
   onSplitPane = null,
   /* 모든 분할 팬 사이즈 균등 리셋 */
   onEqualizePane = null,
-  /* busy 인디케이터 — 터미널 활동 점멸 여부. */
-  isBusy = false,
-  /* 터미널 세션 상태 — { evicted, ended, isReady, hasContent }. */
-  sessionStatus = null,
   /* 세션 간 명령 픽커 대상 — Pane 이 collectOtherPaneSessions 로 계산한 다른 세션 목록. */
   sessionTargets = [],
   /* Pane address (`tab.pane`, e.g. "2.3") shown inside the rail.
@@ -133,27 +127,13 @@ const TerminalHeader = ({
   const [splitMenu, setSplitMenu] = useState(null);
   const splitBtnRef = useRef(null);
   const splitMenuClosedAtRef = useRef(0);
-  // Eye 아이콘 클릭 → 이 터미널의 명령 히스토리 popover.
-  // Anchor 는 button rect (RailSubMenu 와 동일 패턴).
+  // Recent commands live in the ⋯ menu and open where that menu was, under the ⋯ button.
   const [historyMenu, setHistoryMenu] = useState(null);
-  const eyeBtnRef = useRef(null);
-  const historyMenuClosedAtRef = useRef(0);
-  const handleEyeClick = useCallback(() => {
-    if (historyMenu) {
-      setHistoryMenu(null);
-      historyMenuClosedAtRef.current = Date.now();
-      return;
-    }
-    if (Date.now() - historyMenuClosedAtRef.current < 300) return;
-    if (eyeBtnRef.current) {
-      const rect = eyeBtnRef.current.getBoundingClientRect();
-      setHistoryMenu({ x: rect.right, y: rect.bottom + 4 });
-    }
-  }, [historyMenu]);
-  const closeHistoryMenu = useCallback(() => {
-    setHistoryMenu(null);
-    historyMenuClosedAtRef.current = Date.now();
+  const openHistoryMenu = useCallback(() => {
+    const rect = moreBtnRef.current?.getBoundingClientRect();
+    if (rect) setHistoryMenu({ x: rect.right, y: rect.bottom + 4 });
   }, []);
+  const closeHistoryMenu = useCallback(() => setHistoryMenu(null), []);
   const [panelResizeHot, setPanelResizeHot] = useState(false);
   const [panelResizing, setPanelResizing] = useState(false);
 
@@ -529,47 +509,6 @@ const TerminalHeader = ({
                 </span>
               );
             })()}
-            {/* Focus eye — stable status slot. Activity/session notices are only the dot overlay. */}
-            {!disabled && (() => {
-              const isEvicted = !!sessionStatus?.evicted;
-              const hasBadge = isBusy || isEvicted;
-              const dotBg = isEvicted ? (panelUi.warning || '#f9e2af') : panelUi.accent;
-              const badgeTitle = isEvicted
-                ? (t?.('sessionTakenOver') || 'Session taken over')
-                : (t?.('terminalBusy') || 'Terminal is active');
-              const eyeTitle = isFocused ? (t?.('paneFocused') || 'Focused') : (t?.('paneUnfocused') || 'Unfocused');
-              const clickTitle = t?.('showHistory') || 'Show recent commands';
-              return (
-                <div ref={eyeBtnRef} style={{ position: 'relative', flexShrink: 0, opacity: (isFocused || hasBadge) ? 1 : 0.62, transition: 'opacity 120ms' }} title={hasBadge ? badgeTitle : clickTitle}>
-                  <RailIconBtn
-                    icon={isFocused ? Eye : EyeOff}
-                    tone={isFocused ? 'accent' : undefined}
-                    onClick={terminalKey ? handleEyeClick : undefined}
-                    title={terminalKey ? clickTitle : eyeTitle}
-                    ariaLabel={terminalKey ? clickTitle : eyeTitle}
-                    active={!!historyMenu}
-                    ui={panelUi}
-                    compact
-                  />
-                  {hasBadge && (
-                    <span style={{
-                      position: 'absolute',
-                      top: '3px',
-                      right: '3px',
-                      width: '6px',
-                      height: '6px',
-                      borderRadius: '50%',
-                      background: dotBg,
-                      boxShadow: isEvicted
-                        ? `0 0 0 1.5px ${panelUi.base}, 0 0 5px ${panelUi.warning || '#f9e2af'}`
-                        : `0 0 0 1.5px ${panelUi.base}, 0 0 5px ${panelUi.accent}`,
-                      animation: isPaneVisible ? 'iterm-pane-busy-dot 1.15s ease-in-out infinite' : 'none',
-                      pointerEvents: 'none',
-                    }} />
-                  )}
-                </div>
-              );
-            })()}
             {paneInfo?.sessionId && (showLoading ? (
               <RailSkeleton count={1} compact ui={panelUi} />
             ) : (
@@ -656,6 +595,9 @@ const TerminalHeader = ({
           )}
           {!disabled && terminalKey && (
             <>
+              <MenuBtn icon={History} onClick={() => { closeRailMenu(); openHistoryMenu(); }} ui={panelUi}>
+                {t?.('showHistory') || 'Show recent commands'}
+              </MenuBtn>
               <MenuBtn icon={FileText} onClick={() => { closeRailMenu(); handleDump(); }} ui={panelUi}>
                 {t?.('viewAsText') || 'View as text'}
               </MenuBtn>
@@ -732,7 +674,7 @@ const TerminalHeader = ({
         document.body
       )}
 
-      {/* Per-terminal command history — anchored under the eye icon */}
+      {/* Per-terminal command history — opened from the ⋯ menu, anchored under it */}
       {isPaneVisible && historyMenu && terminalKey && createPortal(
         <CommandHistoryPopover
           anchor={historyMenu}

@@ -97,11 +97,12 @@ const HomeDashboard = ({
      "where do I connect" — that must not scroll away. */
   const views = [
     ['connections', t?.('terminals') || 'Terminals', Link2],
-    ['fleet', t?.('processesTab') || 'Running', Activity],
+    /* Running panes and this machine's resources answer one question, "what is going on
+       right now", so they share a tab. Two tabs for it made the switch wrap on phones. */
+    ['monitor', t?.('monitorTab') || 'Monitor', Activity],
     ...(showUsageStats ? [['dashboard', t?.('dashboard') || 'Dashboard', BarChart3]] : []),
-    ['machine', t?.('machineInfo') || 'Machine info', Server],
   ];
-  const fleet = useFleet(isVisible && view === 'fleet');
+  const fleet = useFleet(isVisible && view === 'monitor');
   /* The board addresses panes the way the rest of the app does (tab.pane, 1-based); jumping needs
      the real ids, and this component is the one holding the tab list. */
   const handleFleetOpen = (target) => {
@@ -207,21 +208,21 @@ const HomeDashboard = ({
           </div>
         )}
 
-        {view === 'machine' ? (
-          <MachineInfo isVisible={isVisible} t={t} />
-        ) : view === 'fleet' ? (
-          /* No section heading here — the tab above already carries the name, and saying
-             it twice was the first thing anyone noticed about this screen. */
-          <FleetBoard
-            targets={fleet.targets}
-            machines={fleet.machines}
-            hosts={hosts}
-            loading={fleet.loading}
-            error={fleet.error}
-            onRefresh={fleet.refresh}
-            onOpen={handleFleetOpen}
-            t={t}
-          />
+        {view === 'monitor' ? (
+          /* No section heading for the pane list: the tab above already carries the name. */
+          <div style={styles.monitor}>
+            <FleetBoard
+              targets={fleet.targets}
+              machines={fleet.machines}
+              hosts={hosts}
+              loading={fleet.loading}
+              error={fleet.error}
+              onRefresh={fleet.refresh}
+              onOpen={handleFleetOpen}
+              t={t}
+            />
+            <MachineInfo isVisible={isVisible} t={t} />
+          </div>
         ) : view === 'dashboard' ? (
           /* 대시보드 = 터미널 사용량(항상) + LLM(쓸 때만). 위의 범위 한 줄이 둘 다
              좁힌다 — 카드마다 기간을 두면 한 화면에서 7일과 30일을 비교하게 된다. */
@@ -729,7 +730,10 @@ const styles = {
   },
   /* 둘 다 세그먼트 스위치 — 모양은 styles/segmented.js 한 곳에서 나온다. */
   rangeRow: segmentedTrackStyle(),
-  viewSwitch: { ...segmentedTrackStyle(), flexWrap: 'wrap' },
+  /* One row, always. Wrapping broke the track into two ragged pills on phones; if the
+     labels ever outgrow the width the row scrolls instead. */
+  viewSwitch: { ...segmentedTrackStyle(), flexWrap: 'nowrap', overflowX: 'auto', scrollbarWidth: 'none', flexShrink: 0 },
+  monitor: { display: 'flex', flexDirection: 'column', gap: space['4'], minWidth: 0 },
 };
 
 export default HomeDashboard;
