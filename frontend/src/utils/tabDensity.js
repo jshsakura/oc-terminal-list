@@ -18,9 +18,10 @@ export const TAB_GAP_PX = 6;
 // Full chip fixed cost is ~80px (padding, two tiles, ⋯ slot, gaps); below 120 the name
 // gets under ~40px and starts reading as a single clipped glyph.
 export const FULL_MIN_PX = 120;
-// Compact fixed cost is ~33px; 60 leaves ~27px ≈ 4 glyphs. Below that one glyph + "…"
-// is noise, so the name goes away entirely.
-export const COMPACT_MIN_PX = 60;
+// Compact fixed cost is ~33px (padding, gap, merged tile). 48 leaves ~15px, about two
+// glyphs before the fade. The name stays that far down. Cutting it off at 60 and then
+// pinning the chip at 34 left a wide empty gap on a bar that still had room for a name.
+export const COMPACT_MIN_PX = 48;
 export const ICON_TAB_PX = 34;
 
 const perTab = (space, count) => (count > 0 ? space / count : Infinity);
@@ -41,5 +42,11 @@ export function tabHitSizing(density, isActive) {
   if (density === TAB_DENSITY.COMPACT) {
     return { flex: '1 1 0', minWidth: `${COMPACT_MIN_PX}px`, maxWidth: `${ACTIVE_TAB_PX}px` };
   }
-  return { flex: `0 0 ${ICON_TAB_PX}px`, minWidth: `${ICON_TAB_PX}px`, maxWidth: `${ICON_TAB_PX}px` };
+  // Share whatever width is left. A fixed 34px chip is what left the rest of a wide
+  // bar empty. Stop at the named floor: wider than that, compact is showing the name.
+  return {
+    flex: `1 1 ${ICON_TAB_PX}px`,
+    minWidth: `${ICON_TAB_PX}px`,
+    maxWidth: `${COMPACT_MIN_PX}px`,
+  };
 }
