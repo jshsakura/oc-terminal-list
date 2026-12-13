@@ -71,14 +71,29 @@ def native_addr(target: dict) -> str:
     return target.get("sessionId") or target.get("tmuxSession") or ""
 
 
+def _target_label(target: dict) -> str:
+    """A name a person can read. Never another address: that is what agents copy and send."""
+    raw = (target.get("tabName") or "").strip() or target.get("kind") or "이름 없음"
+    return _CONTROL_RE.sub(" ", str(raw))[:40]
+
+
 def resolve(targets: list[dict], addr: str) -> dict:
-    """`1.2` → 타깃 하나. 못 찾으면 던진다."""
+    """`1.2` → 타깃 하나. 못 찾거나 같은 번호가 둘 이상이면 던진다.
+
+    The first hit used to win. Two panes wearing the same number then received
+    whichever tab happened to be stored first, and the sender was told it worked.
+    """
     want = (addr or "").strip()
     if not ADDR_RE.match(want):
         raise DeliveryFailed(f"주소는 `탭.pane` 모양이어야 한다: {addr!r}")
-    for t in targets:
-        if t.get("addr") == want:
-            return t
+    hits = [t for t in targets if t.get("addr") == want]
+    if len(hits) > 1:
+        names = ", ".join(_target_label(t) for t in hits)
+        raise DeliveryFailed(
+            f"주소 {want} 가 여럿이다 ({len(hits)}개: {names}). 다른 번호로 추측해 보내지 마라."
+        )
+    if len(hits) == 1:
+        return hits[0]
     known = ", ".join(t["addr"] for t in targets) or "(없음)"
     raise DeliveryFailed(f"그런 탭이 없다: {want} — 지금 있는 것: {known}")
 

@@ -32,7 +32,6 @@ print it, so:
 """
 from __future__ import annotations
 
-import codecs
 import hashlib
 import json
 import logging
@@ -47,6 +46,7 @@ import itl_key
 logger = logging.getLogger(__name__)
 
 MARKER = "__ITL_SEND__"
+MARKER_BYTES = MARKER.encode("ascii")
 
 #: 붙어 있지 않은 팬의 통로 — tmux 사용자 옵션. 표식과 **같은 JSON** 을 담는다.
 #: 이름을 바꾸면 `cli/itl` 과 `agent_status_watcher.PANE_FORMAT` 도 같이 바꿔야 한다.
@@ -129,20 +129,40 @@ CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 MISMATCH_LOG_INTERVAL_SEC = 30.0
 
 
+def _marker_prefix_tail(buf: bytes) -> bytes:
+    """Longest suffix of `buf` that is a prefix of the marker. At most 11 bytes.
+
+    A marker split across two PTY reads has to survive. Anything else in a binary
+    stream (a video, a `cat` of a file) must not.
+    """
+    if not buf:
+        return b""
+    tail = buf[-len(MARKER_BYTES) + 1:]
+    for size in range(len(tail), 0, -1):
+        piece = tail[-size:]
+        if MARKER_BYTES.startswith(piece):
+            return piece
+    return b""
+
+
 class SentinelScanner:
     """PTY bytes → marker messages. **Survives chunk boundaries.**
 
     This repo deliberately avoids PTY scanning for status detection (spinners redraw the
     title 10–12×/s, so scanning itself was the load). Here it is different — sends happen
-    at human frequency, and the work is splitting on newlines and looking for a prefix.
+    at human frequency, and the work is finding one marker.
+
+    ⚠️ The scanner sits on the output pump, which runs on the event loop. Decoding every
+    byte of a large video (or any binary flood) into text and splitting it into lines
+    stalls that loop and can exhaust memory. Bytes are searched for the marker. Only a
+    line that actually contains it is decoded, and only up to `MAX_LINE_CHARS`.
 
     `expected_key` is the key the pane was given (itl_key). Until it is set, every
     marker is dropped and logged — a scanner with no key must never deliver.
     """
 
     def __init__(self, expected_key: str | None = None) -> None:
-        self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
-        self._carry = ""
+        self._carry = b""
         self._hits: list[float] = []
         self._last_mismatch_log = 0.0
         self.expected_key = expected_key
@@ -185,60 +205,79 @@ class SentinelScanner:
             logger.warning("itl scanner error: %s", e)
             return []
 
+    def _accept(self, line: str, now: float) -> dict | None:
+        # The marker is searched anywhere in the line, not at column 0: an agent
+        # TUI (Claude Code, codex) prints tool output indented inside its own box.
+        # Column anchoring would break the main use case; the key is the defense.
+        idx = line.find(MARKER)
+        if idx < 0:
+            return None
+        if len(line) > MAX_LINE_CHARS:
+            logger.info("itl sentinel dropped — line too long")
+            return None
+        payload = line[idx + len(MARKER):]
+        msg = parse_sentinel(payload)
+        if not msg:
+            return None
+        if not itl_key.matches(self.expected_key, msg.get("key")):
+            # Not silent: this is the signature of a reflected marker (or a pane
+            # that has no key yet), and both are worth seeing in the log.
+            self._log_mismatch(now, msg["to"])
+            return None
+        if self._seen_before(payload.strip()):
+            logger.info("itl sentinel dropped — replay (to=%s)", msg["to"])
+            return None
+        if not self._rate_ok(now):
+            # ⚠️ Not silent. A pane stuck in a loop is only visible in the log.
+            logger.warning("itl sentinel rate-limited (>%d/%ss)",
+                           RATE_MAX_SENDS, RATE_WINDOW_SEC)
+            return None
+        delivery = {"to": msg["to"], "text": msg["text"], "n": msg.get("n")}
+        if msg.get("submit") is False:
+            delivery["submit"] = False
+        if msg.get("receipt") is True:
+            delivery["receipt"] = True
+        return delivery
+
     def feed(self, data: bytes) -> list[dict]:
         """Feed bytes; get back only **complete** marker messages.
 
         A partial line is carried to the next call — PTY reads are not line-aligned.
+        Bulk output that does not contain the marker is not decoded.
         """
-        try:
-            text = self._decoder.decode(data)
-        except Exception:
+        if not data:
             return []
-        if not text:
-            return []
-
-        buf = self._carry + text
-        lines = buf.split("\n")
-        # The last piece is not a line yet. It is not kept without bound, though.
-        self._carry = lines.pop()
-        if len(self._carry) > MAX_LINE_CHARS:
-            self._carry = ""
-
+        # Carry is at most one unfinished marker line. A video chunk with nothing
+        # held over must not be copied again on top of the caller's buffer.
+        buf = self._carry + data if self._carry else data
+        self._carry = b""
         out: list[dict] = []
         now = time.monotonic()
-        for line in lines:
-            # The marker is searched anywhere in the line, not at column 0: an agent
-            # TUI (Claude Code, codex) prints tool output indented inside its own box.
-            # Column anchoring would break the main use case; the key is the defense.
-            idx = line.find(MARKER)
+        cursor = 0
+        while True:
+            idx = buf.find(MARKER_BYTES, cursor)
             if idx < 0:
-                continue
-            if len(line) > MAX_LINE_CHARS:
+                self._carry = _marker_prefix_tail(buf[cursor:])
+                break
+            line_start = buf.rfind(b"\n", 0, idx) + 1
+            line_end = buf.find(b"\n", idx)
+            if line_end < 0:
+                partial = buf[line_start:]
+                # An unfinished line is kept only while it can still become one
+                # marker. Past the cap it is dropped, same as a finished long line.
+                self._carry = partial if len(partial) <= MAX_LINE_CHARS else _marker_prefix_tail(partial)
+                break
+            cursor = line_end + 1
+            if line_end - line_start > MAX_LINE_CHARS:
                 logger.info("itl sentinel dropped — line too long")
                 continue
-            payload = line[idx + len(MARKER):]
-            msg = parse_sentinel(payload)
-            if not msg:
+            try:
+                line = buf[line_start:line_end].decode("utf-8", errors="replace")
+            except Exception:
                 continue
-            if not itl_key.matches(self.expected_key, msg.get("key")):
-                # Not silent: this is the signature of a reflected marker (or a pane
-                # that has no key yet), and both are worth seeing in the log.
-                self._log_mismatch(now, msg["to"])
-                continue
-            if self._seen_before(payload.strip()):
-                logger.info("itl sentinel dropped — replay (to=%s)", msg["to"])
-                continue
-            if not self._rate_ok(now):
-                # ⚠️ Not silent. A pane stuck in a loop is only visible in the log.
-                logger.warning("itl sentinel rate-limited (>%d/%ss)",
-                               RATE_MAX_SENDS, RATE_WINDOW_SEC)
-                continue
-            delivery = {"to": msg["to"], "text": msg["text"], "n": msg.get("n")}
-            if msg.get("submit") is False:
-                delivery["submit"] = False
-            if msg.get("receipt") is True:
-                delivery["receipt"] = True
-            out.append(delivery)
+            delivery = self._accept(line, now)
+            if delivery is not None:
+                out.append(delivery)
         return out
 
 

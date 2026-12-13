@@ -453,10 +453,11 @@ def open_worker(tool: str, cwd: str, branch: str, prompt: str, name: str,
 
 
 def resolve(panes: list[dict], addr: str) -> tuple[dict | None, str]:
-    """주소 → 팬 하나. 받는 모양은 셋이고 **모호하면 고르지 않는다.**
+    """주소 → 팬 하나. 모호하면 고르지 않는다.
 
-      `<세션>:<네이티브id>`  정확한 주소 (list 가 내는 값)
-      `<세션>`              그 세션에 팬이 하나뿐일 때. 앱이 만드는 모양이 정확히 이것이다
+      `<탭.칸>`             앱 주소. 사람용 list 의 ADDR 이고, 보낼 때 쓰는 값이다
+      `<세션>:<네이티브id>`  JSON 의 addr. 사람용 표에는 안 나온다
+      `<세션>`              그 세션에 팬이 하나뿐일 때. 앱이 만드는 세션이 이 모양이다
       `<에이전트이름>`        살아있는 에이전트가 하나뿐일 때
 
     ⚠️ 여러 개에 맞으면 **에러다.** 하나를 골라 주면 "그 중 하나" 에 명령이 들어가고,
@@ -471,12 +472,18 @@ def resolve(panes: list[dict], addr: str) -> tuple[dict | None, str]:
     # 앱 주소(`1.2`)를 이 기계에서 바로 풀 수 있으면 그렇게 한다. tmux 가 `@pane_addr` 로
     # 들고 있기 때문이다 — **백엔드도 브라우저도 없이** 옆 탭에 말을 걸 수 있다는 뜻이고,
     # 그게 자율로 도는 에이전트에게 필요한 유일한 모양이다.
+    # A unique @pane_addr wins here and is not checked against the app address book.
+    # That is what lets a send work with no backend and no browser. A stamp that is
+    # unique but stale therefore delivers to this pane. Ambiguous stamps do not fall
+    # through to the backend, and the error must not offer another number to try.
     by_app = [p for p in panes if p.get("app_addr") and p["app_addr"] == want]
     if len(by_app) == 1:
         return by_app[0], ""
     if len(by_app) > 1:
-        opts = ", ".join(p["addr"] for p in by_app)
-        return None, f"앱 주소 '{want}' 가 여럿이다 — 하나를 고르라: {opts}"
+        return None, (
+            f"앱 주소 '{want}' 가 여럿이다. 같은 번호가 겹쳤다. "
+            "다른 번호로 추측해 보내지 마라."
+        )
 
     exact = [p for p in panes if p["addr"] == want]
     if len(exact) == 1:
@@ -829,23 +836,49 @@ def whoami(panes: list[dict]) -> dict | None:
 
 # ─── 화면 ────────────────────────────────────────────────────────────────────
 
+def sendable_addrs(panes: list[dict]) -> list[str]:
+    """The only column a person should copy. `-` and `?` are not destinations.
+
+    The native `session:%id` used to sit in this table under ADDR. Agents copied it
+    and then guessed the next number when it failed.
+    """
+    counts: dict[str, int] = {}
+    for pane in panes:
+        addr = pane.get("app_addr") or ""
+        if addr:
+            counts[addr] = counts.get(addr, 0) + 1
+    shown: list[str] = []
+    for pane in panes:
+        addr = pane.get("app_addr") or ""
+        if not addr:
+            shown.append("-")
+        elif counts[addr] == 1:
+            shown.append(addr)
+        else:
+            shown.append("?")
+    return shown
+
+
 def format_table(panes: list[dict], me: dict | None) -> str:
     if not panes:
         return "팬이 없다 — tmux 가 이 기계에서 안 돌고 있다."
-    rows = [("", "TAB", "ADDR", "MUX", "AGENT", "STATUS", "CWD")]
-    for p in panes:
+    note = (
+        "보낼 주소는 ADDR 이다. '-' 는 주소가 없고, '?' 는 같은 번호가 겹친 것이다. "
+        "그 둘에는 보내지 않는다."
+    )
+    rows = [("", "ADDR", "MUX", "AGENT", "STATUS", "CWD")]
+    for pane, addr in zip(panes, sendable_addrs(panes), strict=True):
         rows.append((
-            "*" if me and p["addr"] == me["addr"] and p["mux"] == me["mux"] else "",
-            # 앱의 탭 번호. 남에게 "나는 2.1 이다" 라고 말할 때 쓰는 값이다.
-            p.get("app_addr") or "-",
-            p["addr"], p["mux"], p["agent"] or "-", p["status"] or "-",
-            p["cwd"] or "-",
+            "*" if me and pane["addr"] == me["addr"] and pane["mux"] == me["mux"] else "",
+            addr, pane["mux"], pane["agent"] or "-", pane["status"] or "-",
+            pane["cwd"] or "-",
         ))
     widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
-    return "\n".join(
+    table = "\n".join(
         "  ".join(cell.ljust(widths[i]) for i, cell in enumerate(row)).rstrip()
         for row in rows
     )
+    return note + "\n" + table
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1020,9 +1053,15 @@ def main(argv: list[str] | None = None) -> int:
                   "sender": (me.get("app_addr") or me["addr"]) if me else None,
                   "senderKeyAvailable": has_key,
                   "targets": [p.get("app_addr") or p["addr"] for p in panes]}
-        print(json.dumps(result, ensure_ascii=False) if args.json else
-              f"itl: 진단 정상 · 현재 팬 {result['sender'] or 'tmux 밖'} · 전송 열쇠 {'있음' if has_key else '없음'}\n"
-              + format_table(panes, me))
+        if args.json:
+            print(json.dumps(result, ensure_ascii=False))
+        else:
+            shown = (me.get("app_addr") or "") if me else ""
+            who = shown or ("앱 주소 없음" if me else "tmux 밖")
+            print(
+                f"itl: 진단 정상 · 현재 팬 {who} · 전송 열쇠 {'있음' if has_key else '없음'}\n"
+                + format_table(panes, me)
+            )
         return 0
 
     if args.cmd == "list":
@@ -1038,12 +1077,21 @@ def main(argv: list[str] | None = None) -> int:
             return report_environment_error(stale_context_error(), as_json=args.json)
         if args.json:
             print(json.dumps({"pane": me}, ensure_ascii=False))
-        elif me:
-            # 남에게 알려줄 값은 앱의 탭 번호다. 없으면(앱이 안 연 팬) 네이티브 주소로 떨어진다.
-            print(me.get("app_addr") or me["addr"])
-        else:
-            print("여기는 tmux 안이 아니다", file=sys.stderr)
-        return 0 if me else 1
+            return 0 if me else 1
+        if me and me.get("app_addr"):
+            print(me["app_addr"])
+            return 0
+        if me:
+            # A native session id looks sendable. Agents copied it and then tried
+            # the neighbouring number. Say there is no app address and stop.
+            print(
+                "이 팬에는 앱 주소가 없다. 상태바의 [탭.칸] 이 보이면 itl whoami 를 다시 하라. "
+                "세션 번호로 추측해 보내지 마라.",
+                file=sys.stderr,
+            )
+            return 1
+        print("여기는 tmux 안이 아니다", file=sys.stderr)
+        return 1
 
     # 앱 주소(`1.2`)는 이 기계 밖일 수 있다. **먼저 이 기계에서 풀어 본다** — 풀리면
     # 백엔드도 브라우저도 필요 없다. 못 풀면 그때만 표식으로 백엔드에 넘긴다.

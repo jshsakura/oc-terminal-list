@@ -80,6 +80,37 @@ class TestSentinelScanner:
         sc.feed(b"x" * (itl_channel.MAX_LINE_CHARS + 100))
         assert len(sc._carry) <= itl_channel.MAX_LINE_CHARS
 
+    def test_큰_바이너리는_디코드하지_않고_주소_앞조각만_남긴다(self):
+        """영상 재생은 PTY 로 큰 바이너리가 온다. 통째로 문자열로 바꾸면 서버가 멈춘다."""
+        sc = scanner()
+        blob = bytes(range(256)) * 4096
+        assert itl_channel.MARKER_BYTES not in blob
+        assert sc.feed(blob) == []
+        assert len(sc._carry) < len(itl_channel.MARKER_BYTES)
+        assert isinstance(sc._carry, bytes)
+
+    def test_큰_출력_뒤에_온_표식은_줍는다(self):
+        sc = scanner()
+        blob = b"\x00\xff" * 200_000 + b"\n"
+        assert plain(sc.feed(blob + line("1.2", "살아있다"))) == [
+            {"to": "1.2", "text": "살아있다"}]
+        assert len(sc._carry) < len(itl_channel.MARKER_BYTES)
+
+    def test_표식이_큰_출력_경계에서_쪼개져도_줍는다(self):
+        raw = line("1.2", "경계")
+        cut = len(itl_channel.MARKER_BYTES) - 4
+        sc = scanner()
+        assert sc.feed(b"\xff" * 50_000 + raw[:cut]) == []
+        assert sc._carry == raw[:cut]
+        assert plain(sc.feed(raw[cut:])) == [{"to": "1.2", "text": "경계"}]
+
+    def test_표식_앞부분_뒤에_큰_출력이_와도_버퍼가_안_큰다(self):
+        sc = scanner()
+        assert sc.feed(b"__ITL") == []
+        assert sc._carry == b"__ITL"
+        assert sc.feed(b"\n" + b"\xff" * 300_000) == []
+        assert len(sc._carry) < len(itl_channel.MARKER_BYTES)
+
     def test_서로_답하는_고리를_끊는다(self):
         """팬 둘이 서로에게 답하면 무한이다 — 상한이 그 고리의 유일한 출구다."""
         sc = scanner()
@@ -199,6 +230,19 @@ TARGETS = [
 class TestResolve:
     def test_주소로_찾는다(self):
         assert itl_router.resolve(TARGETS, "2.1")["hostId"] == "h1"
+
+    def test_같은_주소가_둘이면_첫_것을_고르지_않는다(self):
+        """첫 탭을 골라 주면 보낸 쪽은 성공했다고 믿고, 글은 엉뚱한 칸에 들어간다."""
+        dup = [
+            dict(TARGETS[0], addr="2.1", tabName="하나"),
+            dict(TARGETS[1], addr="2.1", tabName="둘"),
+        ]
+        with pytest.raises(itl_router.DeliveryFailed) as caught:
+            itl_router.resolve(dup, "2.1")
+        message = str(caught.value)
+        assert "여럿" in message and "추측" in message
+        assert "하나" in message and "둘" in message
+        assert "sess-a" not in message and "mobile-x" not in message
 
     @pytest.mark.parametrize("bad", ["", "abc", "1", "1.2.3", "a.b", "-1.2"])
     def test_탭_모양이_아니면_거절(self, bad):

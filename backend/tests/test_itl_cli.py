@@ -153,7 +153,8 @@ class TestResolve:
         for pane in panes:
             pane["app_addr"] = "1.1"
         got, why = itl.resolve(panes, "1.1")
-        assert got is None and "여럿" in why
+        assert got is None and "여럿" in why and "추측" in why
+        assert "%0" not in why and "%1" not in why
 
     def test_이_기계에_없는_앱_주소는_못_푼다(self):
         """못 푸는 것이 맞다 — 그때 백엔드에게 넘긴다(다른 기계일 수 있다)."""
@@ -189,6 +190,71 @@ class TestWhoami:
     def test_tmux_밖이면_None(self, monkeypatch):
         monkeypatch.delenv("TMUX_PANE", raising=False)
         assert itl.whoami(self.PANES) is None
+
+    def test_사람용_whoami_는_앱_주소만_낸다(self, monkeypatch, capsys):
+        monkeypatch.delenv("TMUX", raising=False)
+        monkeypatch.setenv("TMUX_PANE", "%3")
+        panes = [itl.pane_record("tmux", "/s", "alpha", "%3")]
+        panes[0]["app_addr"] = "4.2"
+        monkeypatch.setattr(itl, "discover", lambda: panes)
+        assert itl.main(["whoami"]) == 0
+        assert capsys.readouterr().out.strip() == "4.2"
+
+    def test_앱_주소가_없으면_세션번호를_내지_않는다(self, monkeypatch, capsys):
+        monkeypatch.delenv("TMUX", raising=False)
+        monkeypatch.setenv("TMUX_PANE", "%3")
+        monkeypatch.setattr(itl, "discover", lambda: [itl.pane_record("tmux", "/s", "alpha", "%3")])
+        assert itl.main(["whoami"]) == 1
+        captured = capsys.readouterr()
+        assert captured.out == ""
+        assert "alpha:%3" not in captured.err
+        assert "추측" in captured.err
+
+    def test_json_whoami_는_팬_객체를_유지한다(self, monkeypatch, capsys):
+        monkeypatch.delenv("TMUX", raising=False)
+        monkeypatch.setenv("TMUX_PANE", "%3")
+        monkeypatch.setattr(itl, "discover", lambda: [itl.pane_record("tmux", "/s", "alpha", "%3")])
+        assert itl.main(["--json", "whoami"]) == 0
+        pane = json.loads(capsys.readouterr().out)["pane"]
+        assert pane["addr"] == "alpha:%3"
+        assert pane["app_addr"] == ""
+
+
+class TestHumanList:
+    def test_보낼_주소만_보이고_겹치거나_없으면_표시한다(self):
+        panes = [
+            itl.pane_record("tmux", "/s", "alpha", "%0", agent="claude", cwd="/a"),
+            itl.pane_record("tmux", "/s", "beta", "%1", agent="codex", cwd="/b"),
+            itl.pane_record("tmux", "/s", "gamma", "%2", cwd="/c"),
+            itl.pane_record("tmux", "/s", "delta", "%3", cwd="/d"),
+        ]
+        panes[0]["app_addr"] = "1.1"
+        panes[1]["app_addr"] = "2.1"
+        panes[2]["app_addr"] = "2.1"
+        text = itl.format_table(panes, panes[0])
+        assert text.startswith("보낼 주소는 ADDR 이다.")
+        assert "그 둘에는 보내지 않는다." in text
+        assert "TAB" not in text
+        for native in ("alpha:%0", "beta:%1", "gamma:%2", "delta:%3"):
+            assert native not in text
+        collided = [
+            line for line in text.splitlines()
+            if "?" in line and "보내지" not in line and "ADDR" not in line
+        ]
+        assert len(collided) == 2
+        assert any(line.startswith("*") and "1.1" in line for line in text.splitlines())
+
+    def test_사람용_진단은_세션번호를_현재_팬으로_말하지_않는다(self, monkeypatch, capsys):
+        monkeypatch.delenv("TMUX", raising=False)
+        monkeypatch.setenv("TMUX_PANE", "%0")
+        panes = [itl.pane_record("tmux", "/s", "alpha", "%0")]
+        monkeypatch.setattr(itl, "discover", lambda: panes)
+        monkeypatch.setattr(itl, "tmux_bin", lambda: "/usr/bin/tmux")
+        monkeypatch.setattr(itl, "my_key", lambda: "k")
+        assert itl.main(["doctor"]) == 0
+        out = capsys.readouterr().out
+        assert "앱 주소 없음" in out
+        assert "alpha:%0" not in out
 
 
 class TestTmuxAccessFailure:
@@ -289,7 +355,9 @@ class TestTmuxAccessFailure:
         monkeypatch.setattr(itl, "discover", lambda: panes)
         monkeypatch.setattr(itl, "send_app_addr", lambda *a, **kw: pytest.fail("ambiguous target must never queue"))
         assert itl.main(["--json", "send", "2.1", "do work"]) == 2
-        assert "여럿" in json.loads(capsys.readouterr().out)["error"]
+        error = json.loads(capsys.readouterr().out)["error"]
+        assert "여럿" in error and "추측" in error
+        assert "%1" not in error and "%2" not in error
 
     def test_discovery_reports_denied_socket(self, monkeypatch):
         monkeypatch.setattr(itl, "tmux_bin", lambda: "/usr/bin/tmux")
