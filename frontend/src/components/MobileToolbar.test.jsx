@@ -30,20 +30,20 @@ describe('MobileToolbar 양 끝 고정', () => {
 });
 
 describe('MobileToolbar quick input', () => {
-  it('shows no Esc or view/input toggle button in select mode', () => {
-    render(<MobileToolbar language="en" viewOnly onAction={vi.fn()} />);
+  it('shows no view/input toggle button', () => {
+    render(<MobileToolbar language="en" onAction={vi.fn()} />);
     expect(screen.queryByRole('button', { name: /Switch to (input|view) mode/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /switch to input mode/i })).toBeNull();
   });
 
-  it('keeps quick input in view mode and puts settings in the keyboard popup', () => {
+  it('keeps quick input first and puts settings in the keyboard popup', () => {
     const onOpenSettings = vi.fn();
     const onAction = vi.fn();
-    const { container } = render(<MobileToolbar language="en" viewOnly onOpenSettings={onOpenSettings} onAction={onAction} />);
+    const { container } = render(<MobileToolbar language="en" onOpenSettings={onOpenSettings} onAction={onAction} />);
     expect(screen.getByTitle('Quick Input')).toBeInTheDocument();
     expect(screen.getByText('ESC')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Switch to input mode' })).toBeNull();
-    fireEvent.click(screen.getByTitle('Exit copy selection'));
+    fireEvent.click(screen.getByTitle('Copy from text view'));
     expect(onAction).toHaveBeenCalledWith('copy');
     expect(container.querySelector('.mobile-toolbar-scroll .lucide-settings')).toBeNull();
     const picker = screen.getByRole('button', { name: 'Choose quick bar set' });
@@ -59,18 +59,14 @@ describe('MobileToolbar quick input', () => {
     expect(onOpenSettings).toHaveBeenCalledOnce();
     expect(screen.queryByRole('menu')).toBeNull();
   });
-  /* "Copy selection" drops the phone into select mode; the same key must say how to get
-     out again and do it — there was no way back before. */
-  it('선택 모드에서는 같은 키가 눌린 상태로 "선택 복사 종료" 을 보여준다', () => {
+  // Phones have no drag-select: the copy key only asks App to act (it opens the text view
+  // when nothing is selected), it is not a mode toggle.
+  it('복사 키는 눌린 상태가 없고 onAction(copy) 만 부른다', () => {
     const onAction = vi.fn();
-    const { rerender } = render(<MobileToolbar language="ko" onAction={onAction} />);
-    const idle = screen.getByTitle('선택 복사');
-    expect(idle).toHaveAttribute('aria-pressed', 'false');
-    rerender(<MobileToolbar language="ko" viewOnly onAction={onAction} />);
-    const done = screen.getByTitle('선택 복사 종료');
-    expect(done).toHaveAttribute('aria-pressed', 'true');
-    expect(done.textContent).toBe('선택 복사 종료');
-    fireEvent.click(done);
+    render(<MobileToolbar language="ko" onAction={onAction} />);
+    const copy = screen.getByTitle('텍스트 보기에서 복사');
+    expect(copy).not.toHaveAttribute('aria-pressed');
+    fireEvent.click(copy);
     expect(onAction).toHaveBeenCalledExactlyOnceWith('copy');
   });
   afterEach(() => {
@@ -264,18 +260,6 @@ describe('MobileToolbar 길게 누르기 반복', () => {
       fireEvent.touchEnd(key);
       fireEvent.mouseDown(key);               // iOS 는 뗀 뒤에야 합성 mousedown 을 보낸다
       expect(onSendKey).toHaveBeenCalledExactlyOnceWith('\t');
-    } finally { vi.useRealTimers(); }
-  });
-  it('stops key repeat while returning from terminal history', () => {
-    vi.useFakeTimers();
-    try {
-      const onSendKey = vi.fn();
-      const props = { onSendKey, keys: [{ id: 'bs', kind: 'send', label: 'BS', payload: '\x7f' }] };
-      const view = render(<MobileToolbar {...props} />);
-      fireEvent.touchStart(screen.getByText('BS'));
-      view.rerender(<MobileToolbar {...props} modePending />);
-      act(() => vi.advanceTimersByTime(1000));
-      expect(onSendKey).toHaveBeenCalledExactlyOnceWith('\x7f');
     } finally { vi.useRealTimers(); }
   });
   it('백스페이스를 누르고 있으면 반복 전송된다 — iOS 는 떼야 mousedown 이 와서 터치로만 가능', () => {

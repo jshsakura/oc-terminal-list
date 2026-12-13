@@ -9,7 +9,6 @@ import IdleScreen from './components/IdleScreen';
 import { isRenderPaused, subscribeRenderPause } from './utils/renderPause';
 import useSelectionToCommandInput from './hooks/useSelectionToCommandInput';
 import { resolveMobileKeySets, activeMobileKeySet } from './utils/mobileKeySets';
-import { flushSync } from 'react-dom';
 import useAppConfig from './hooks/useAppConfig';
 import useTranslation from './hooks/useTranslation';
 import useAuth from './hooks/useAuth';
@@ -327,8 +326,6 @@ function App() {
   // 모바일에서는 실제 화면 분할 대신 새 빈 pane 을 sub-tab 으로 연다.
   // 반응형 뷰포트 — isMobile/viewportHeight state + 최신값 ref.
   const { isMobile, viewportHeight, isMobileRef: isMobileViewportRef } = useViewport();
-  // Select mode only (entered from "Copy selection"). Not persisted: a reload returns to input.
-  const [mobileViewOnly, setMobileViewOnly] = useState(false);
   const splitActivePane = useCallback((dir = 'h', targetTabId, targetPaneId) => {
     setTabs((prev) => splitPaneOp(prev, {
       dir, targetTabId, targetPaneId, activeTabId: activeTabIdRef.current,
@@ -857,55 +854,13 @@ function App() {
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState(false);
   const [selectedFolderPath, setSelectedFolderPath] = useState('');
   const [commandInputOpen, setCommandInputOpen] = useState(false);
-  const [inputModePending, setInputModePending] = useState(false);
-  const inputModePendingRef = useRef(false);
-  const enableMobileInput = useEvent(async (openComposer = false, returnToBottomKey = null) => {
-    if (inputModePendingRef.current) { return false; }
-    inputModePendingRef.current = true;
-    setInputModePending(true);
-    try {
-      const results = await Promise.all(Object.entries(window.terminalSessions || {})
-        .map(([key, session]) => key === returnToBottomKey
-          ? session.scrollToBottom?.() ?? false : session.prepareInputMode?.() ?? true));
-      if (results.some(result => !result)) throw new Error('Cannot leave terminal history');
-      flushSync(() => setMobileViewOnly(false));
-      if (openComposer) setCommandInputOpen(true);
-      return true;
-    } catch {
-      setNotification({ isOpen: true, message: t('mobileInputModeError'), type: 'error' });
-      return false;
-    } finally {
-      inputModePendingRef.current = false;
-      setInputModePending(false);
-    }
-  });
-  /* Drag-select lives only in view mode, and any key flips the phone back to input mode — "Copy selection" with nothing selected is the way back. */
-  const enterMobileSelectMode = useEvent(() => {
-    flushSync(() => setMobileViewOnly(true));
-    setNotification({ isOpen: true, message: t('mobileSelectionHint'), type: 'info' });
-  });
-  const exitMobileSelectMode = useEvent(() => { enableMobileInput(false); });
-  useEffect(() => {
-    window.addEventListener('iterm:mobile-select-mode', enterMobileSelectMode);
-    window.addEventListener('iterm:mobile-select-done', exitMobileSelectMode);
-    return () => {
-      window.removeEventListener('iterm:mobile-select-mode', enterMobileSelectMode);
-      window.removeEventListener('iterm:mobile-select-done', exitMobileSelectMode);
-    };
-  }, [enterMobileSelectMode, exitMobileSelectMode]);
-  const openCommandInput = useEvent(() => {
-    if (isMobile && mobileViewOnly) { enableMobileInput(true); return; }
-    setCommandInputOpen(true);
-  });
-  const sendMobileKey = useEvent(async key => {
-    if (inputModePendingRef.current) return;
-    if (mobileViewOnly && !await enableMobileInput()) return;
+  const openCommandInput = useEvent(() => { setCommandInputOpen(true); });
+  const sendMobileKey = useEvent(key => {
     window.terminalSessions?.[terminalKey]?.sendData?.(key);
   });
-  const pasteToTerminal = useEvent(async event => {
+  const pasteToTerminal = useEvent(event => {
     const { text, sessionId } = event.detail || {};
     if (typeof text !== 'string' || !text || !window.terminalSessions?.[sessionId]) return;
-    if (isMobile && mobileViewOnly && !await enableMobileInput()) return;
     window.terminalSessions?.[sessionId]?.paste?.(text);
   });
   useEffect(() => {
@@ -935,7 +890,7 @@ function App() {
   useEffect(() => { saveDraft(commandText); }, [commandText]);
   const selectionSourceAvailable = useEvent(({ tabId, paneId, sessionId }) => tabs.some(tab =>
     tab.id === tabId && tab.panes?.some(pane => pane.id === paneId && (pane.sessionId || pane.id) === sessionId)));
-  useSelectionToCommandInput({ isMobile, mobileViewOnly, enableMobileInput,
+  useSelectionToCommandInput({
     isSourceAvailable: selectionSourceAvailable,
     onActivateSource: ({ tabId, paneId }) => { setActiveTabId(tabId); focusPane(tabId, paneId); },
     setCommandText, setCommandInputOpen });
@@ -958,8 +913,8 @@ function App() {
       : (settings.fontSize ?? DEFAULT_FONT_SIZE);
     // 이북 모드의 덮어쓰기는 **여기 한 곳**에서 걸린다. PaneGrid·Terminal 은 이미
     // effectiveSettings 를 받으므로 각자 einkMode 를 볼 필요가 없다.
-    return applyEinkSettings({ ...settings, fontSize: size, mobileViewOnly: isMobile && mobileViewOnly });
-  }, [settings, isMobile, mobileViewOnly]);
+    return applyEinkSettings({ ...settings, fontSize: size });
+  }, [settings, isMobile]);
 
   // ── actions ───────────────────────────────────────────────────────────────
   const handleLogoutRequest = () => setConfirmModal({
@@ -1290,8 +1245,6 @@ function App() {
               슬롯(DOCK_SLOT_ID)으로 포탈하기 때문. 순서를 바꾸면 첫 렌더에 슬롯이 없어
               대상·히스토리 버튼이 한 틱 늦게 나타난다(도크가 재시도하긴 한다). */}
           <MobileToolbar
-            viewOnly={mobileViewOnly}
-            modePending={inputModePending}
             onOpenSettings={() => { setCommandInputOpen(false); setSettingsInitialTab('mobile'); setIsSettingsOpen(true); }}
             keySets={resolveMobileKeySets(settings)}
             activeSetId={activeMobileKeySet(settings).id}
@@ -1321,13 +1274,10 @@ function App() {
               });
               if (type === 'copy') {
                 const sel = session.getSelection?.();
-                // In select mode this key is "Exit copy selection": copy what's selected, then leave.
-                if (isMobile && mobileViewOnly) {
-                  if (sel) copyAndTell(sel);
-                  enableMobileInput(false);
-                } else if (sel) copyAndTell(sel);
-                else if (isMobile) enterMobileSelectMode();
-                else setNotification({ isOpen: true, message: isMobile && mobileViewOnly ? t('mobileSelectionHint') : (t('noSelection') || 'No text selected'), type: 'info' });
+                if (sel) copyAndTell(sel);
+                // Phones have no drag-select: the text view is where part of the screen gets copied.
+                else if (isMobile) setScreenDumpText(session.getBufferText?.() || '— empty —');
+                else setNotification({ isOpen: true, message: t('noSelection') || 'No text selected', type: 'info' });
               } else if (type === 'copyAll') {
                 const text = session.getBufferText?.() || '';
                 if (text) copyAndTell(text);

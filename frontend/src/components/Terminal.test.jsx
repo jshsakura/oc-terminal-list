@@ -127,75 +127,11 @@ describe('Terminal', () => {
 
       // Then typing is enabled immediately and uses the existing connection.
       expect(term.focus).toHaveBeenCalledOnce();
-      expect(term.options.disableStdin).toBe(false);
       act(() => term.handlers.data('direct input'));
       await waitFor(() => expect(ws.sent).toContain('direct input'));
       expect(harness.sockets).toHaveLength(1);
     });
 
-    it('scrolls and pinches the mobile view overlay while keeping the connection and input lock', async () => {
-      const props = { sessionId: 'sess-1', isMobile: true, paneMultiplexer: 'none',
-        settings: { ...testSettings(), mobileViewOnly: true } };
-      const view = renderTerminal(props);
-      const ws = await openSocket();
-      const term = harness.term;
-      const overlay = view.getByTestId('terminal-touch-overlay');
-      act(() => {
-        term.buffer.active.baseY = 100;
-        term.buffer.active.viewportY = 100;
-        term.handlers.scroll();
-      });
-      fireEvent.wheel(overlay, { deltaY: -120 });
-      expect(term.scrollToLine).toHaveBeenCalled();
-      const base = term.options.fontSize;
-      fireEvent.touchStart(overlay, { touches: [{ clientX: 100, clientY: 100 }, { clientX: 200, clientY: 100 }] });
-      fireEvent.touchMove(overlay, { touches: [{ clientX: 50, clientY: 100 }, { clientX: 250, clientY: 100 }] });
-      await waitFor(() => expect(term.options.fontSize).toBe(Math.min(28, base * 2)));
-      fireEvent.touchEnd(overlay, { touches: [] });
-      expect(term.options.disableStdin).toBe(true);
-      expect(term.focus).not.toHaveBeenCalled();
-      expect(harness.sockets).toHaveLength(1);
-      expect(ws.sent.every((data) => typeof data !== 'string' || data.startsWith('{'))).toBe(true);
-      view.rerender(<TerminalComponent {...props} settings={{ ...props.settings, fontSize: 18 }} />);
-      expect(term.options.fontSize).toBe(18);
-    });
-    it('mobile view mode blocks focus and all input while preserving the connection and output', async () => {
-      const props = { sessionId: 'sess-1', isMobile: true, paneMultiplexer: 'none',
-        settings: { ...testSettings(), mobileViewOnly: true } };
-      const view = renderTerminal(props);
-      const ws = await openSocket();
-      const term = harness.term;
-      expect(term.options.disableStdin).toBe(true);
-      expect(term.focus).not.toHaveBeenCalled();
-      {
-        const overlayEl = view.getByTestId('terminal-touch-overlay');
-        fireEvent.touchStart(overlayEl, { touches: [{ clientX: 100, clientY: 100 }] });
-        fireEvent.touchEnd(overlayEl, { touches: [] });
-      }
-      act(() => term.handlers.data('unwanted'));
-      expect(window.terminalSessions['sess-1'].sendCommand('unwanted')).toBe(false);
-      act(() => window.terminalSessions['sess-1'].sendData('\x03\x1b[Z'));
-      fireEvent.paste(view.getByTestId('terminal-touch-overlay'), { clipboardData: {
-        items: [], getData: () => 'unwanted paste',
-      } });
-      expect(ws.sent).not.toContain('unwanted');
-      expect(term.focus).not.toHaveBeenCalled();
-      act(() => ws.serverSendBytes('visible output'));
-      await waitFor(() => expect(term.written.length).toBeGreaterThan(0));
-      const sockets = harness.sockets.length;
-      view.rerender(<TerminalComponent {...props} settings={{ ...props.settings, mobileViewOnly: false }} />);
-      expect(term.options.disableStdin).toBe(false);
-      {
-        // A tap focuses from touchend; the overlay no longer focuses on click.
-        const overlayEl = view.getByTestId('terminal-touch-overlay');
-        fireEvent.touchStart(overlayEl, { touches: [{ clientX: 100, clientY: 100 }] });
-        fireEvent.touchEnd(overlayEl, { touches: [] });
-      }
-      expect(term.focus).toHaveBeenCalled();
-      act(() => term.handlers.data('allowed'));
-      await waitFor(() => expect(ws.sent).toContain('allowed'));
-      expect(harness.sockets).toHaveLength(sockets);
-    });
     it('로컬 세션은 티켓·셸·크기를 실은 /ws/<id> 로 연결한다', async () => {
       renderTerminal({ sessionId: 'abc' });
       const ws = await waitForSocket();
@@ -461,36 +397,13 @@ describe('Terminal', () => {
       expect(JSON.parse(call[1].body)).toMatchObject({ session_id: 'mobile-abc', host_id: 'h1', action: 'bottom' });
     });
 
-    it('uses the mobile selection directly without reading the clipboard', async () => {
-      renderTerminal({ paneId: 'source-pane', tabId: 'source-tab', isMobile: true,
-        settings: { ...testSettings(), language: 'ko', mobileViewOnly: true } });
-      const ws = await openSocket();
-      const text = '  selected output\nsecond line  ';
-      harness.term.hasSelection.mockReturnValue(true);
-      harness.term.getSelection.mockReturnValue(text);
-      const listener = vi.fn();
-      const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
-      const readText = vi.fn();
-      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { readText } });
-      const prompt = vi.spyOn(window, 'prompt');
-      window.addEventListener('iterm:selection-to-command-input', listener);
-      try {
-        fireEvent.mouseDown(harness.term.element, {
-          button: 2, clientX: 30, clientY: 40,
-        });
-        fireEvent.click(await screen.findByText('빠른입력창에 붙여넣기'));
-        expect(listener).toHaveBeenCalledOnce();
-        expect(listener.mock.calls[0][0].detail).toEqual({ text, sessionId: 'sess-1', paneId: 'source-pane', tabId: 'source-tab' });
-        expect(readText).not.toHaveBeenCalled();
-        expect(prompt).not.toHaveBeenCalled();
-        expect(ws.sent.some(data => typeof data === 'string' && !data.startsWith('{'))).toBe(false);
-        expect(screen.queryByText('입력창에 넣기')).toBeNull();
-      } finally {
-        window.removeEventListener('iterm:selection-to-command-input', listener);
-        if (original) { Object.defineProperty(navigator, 'clipboard', original); }
-        else { delete navigator.clipboard; }
-        prompt.mockRestore();
-      }
+    it('offers no quick-input paste on mobile but keeps regular paste', async () => {
+      renderTerminal({ isMobile: true, settings: { ...testSettings(), language: 'ko' } });
+      await openSocket();
+      fireEvent.mouseDown(harness.term.element, { button: 2, clientX: 30, clientY: 40 });
+      expect(await screen.findByText('붙여넣기')).toBeInTheDocument();
+      expect(screen.queryByText('빠른입력창에 붙여넣기')).toBeNull();
+      expect(screen.queryByText('프롬프트로 붙여넣기')).toBeNull();
     });
 
     it('hides prompt paste on desktop while keeping regular paste and quick input', async () => {
@@ -507,41 +420,9 @@ describe('Terminal', () => {
       expect(paste).not.toHaveBeenCalled();
     });
 
-    it('clears the completed selection when leaving mobile copy mode', async () => {
-      renderTerminal({ isMobile: true,
-        settings: { ...testSettings(), language: 'ko', mobileViewOnly: true } });
-      await openSocket();
-      harness.term.hasSelection.mockReturnValue(true);
-      harness.term.getSelection.mockReturnValue('selected output');
-      const clear = vi.spyOn(harness.term, 'clearSelection');
-      fireEvent.mouseDown(harness.term.element, { button: 2, clientX: 30, clientY: 40 });
-      fireEvent.click(await screen.findByText('선택 복사 종료'));
-      expect(clear).toHaveBeenCalled();
-    });
-
-    it('pastes the selected text into the mobile prompt through the input-mode guard', async () => {
-      renderTerminal({ isMobile: true,
-        settings: { ...testSettings(), language: 'ko', mobileViewOnly: true } });
-      const ws = await openSocket();
-      const text = 'selected output';
-      harness.term.hasSelection.mockReturnValue(true);
-      harness.term.getSelection.mockReturnValue(text);
-      const listener = vi.fn();
-      window.addEventListener('iterm:paste-to-terminal', listener);
-      try {
-        fireEvent.mouseDown(harness.term.element, { button: 2, clientX: 30, clientY: 40 });
-        fireEvent.click(await screen.findByText('프롬프트로 붙여넣기'));
-        expect(listener).toHaveBeenCalledOnce();
-        expect(listener.mock.calls[0][0].detail).toEqual({ text, sessionId: 'sess-1' });
-        expect(ws.sent.some(data => typeof data === 'string' && !data.startsWith('{'))).toBe(false);
-      } finally {
-        window.removeEventListener('iterm:paste-to-terminal', listener);
-      }
-    });
-
     it.each([false, true])('pastes desktop clipboard text into quick input with denied permission=%s and offers bottom scrolling', async (denied) => {
       renderTerminal({ paneId: 'source-pane', tabId: 'source-tab', isMobile: false,
-        settings: { ...testSettings(), language: 'ko', mobileViewOnly: false } });
+        settings: { ...testSettings(), language: 'ko' } });
       const ws = await openSocket();
       const listener = vi.fn();
       const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard');

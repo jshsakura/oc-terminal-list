@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
-import { AuthPromptOverlay, TerminalContextMenu, TerminalEdgeGutter } from './TerminalOverlays';
+import { AuthPromptOverlay, TerminalContextMenu, TerminalEdgeGutter, shortLinkLabel } from './TerminalOverlays';
 
 const themeUi = {
   base: '#11111b',
@@ -150,114 +150,29 @@ describe('TerminalContextMenu', () => {
     vi.useRealTimers();
   });
 
-  it('프롬프트로 붙여넣기는 모바일에만 있고 선택이 있어야 실행된다', () => {
-    const props = { ...baseProps(), onPasteSelectionToPrompt: vi.fn() };
-    const { unmount } = render(<TerminalContextMenu {...props} hasSelection />);
-    expect(screen.queryByRole('button', { name: 'pasteSelectionToPrompt' })).toBeNull();
-    unmount();
-
-    render(<TerminalContextMenu {...props} isMobile readOnly />);
-    const item = screen.getByRole('button', { name: 'pasteSelectionToPrompt' });
-    expect(item).toBeDisabled();
-    fireEvent.click(item);
-    expect(props.onPasteSelectionToPrompt).not.toHaveBeenCalled();
-  });
-
-  it('선택이 있으면 프롬프트로 붙여넣기를 실행한다', () => {
-    const props = { ...baseProps(), onPasteSelectionToPrompt: vi.fn() };
-    render(<TerminalContextMenu {...props} isMobile readOnly hasSelection />);
-    fireEvent.click(screen.getByRole('button', { name: 'pasteSelectionToPrompt' }));
-    expect(props.onPasteSelectionToPrompt).toHaveBeenCalledOnce();
-  });
-
-  // Desktop drag already auto-copies, so the item could never do anything there.
-  it('데스크탑에서는 선택 복사를 보이지 않는다', () => {
-    render(<TerminalContextMenu {...baseProps()} hasSelection={true} />);
-    expect(screen.queryByRole('button', { name: 'mobileCopySelection' })).toBeNull();
-  });
-
-  it('선택이 없으면 선택 복사를 비활성화하고 실행하지 않는다', () => {
+  it('선택이 있을 때만 "복사" 를 보여주고 누르면 onCopy 가 실행된다', () => {
     const props = baseProps();
-    render(<TerminalContextMenu {...props} isMobile readOnly />);
-    const copy = screen.getByRole('button', { name: 'mobileCopySelection' });
-    expect(copy).toBeDisabled();
-    fireEvent.click(copy);
-    expect(props.onCopy).not.toHaveBeenCalled();
-  });
+    const { rerender } = render(<TerminalContextMenu {...props} />);
+    expect(screen.queryByRole('button', { name: 'copy' })).toBeNull();
 
-  /* Drag-select only exists in view mode, and nothing else leads back there once a key
-     has switched the phone to input mode — this item is that way back. */
-  it('모바일 입력 모드에서 선택이 없으면 선택 복사가 끌어서 고르는 모드로 들어간다', () => {
-    const props = { ...baseProps(), isMobile: true, readOnly: false, onEnterSelectMode: vi.fn() };
-    render(<TerminalContextMenu {...props} />);
-    const copy = screen.getByRole('button', { name: 'mobileCopySelection' });
-    expect(copy).not.toBeDisabled();
-    fireEvent.click(copy);
-    expect(props.onEnterSelectMode).toHaveBeenCalledTimes(1);
-    expect(props.onCopy).not.toHaveBeenCalled();
-  });
-
-  it('모바일 선택 모드에서는 같은 항목이 "선택 복사 종료" 이 되어 모드를 끝낸다', () => {
-    const props = { ...baseProps(), isMobile: true, readOnly: true, onExitSelectMode: vi.fn() };
-    render(<TerminalContextMenu {...props} />);
-    expect(screen.queryByRole('button', { name: 'mobileCopySelection' })).toBeNull();
-    const done = screen.getByRole('button', { name: 'mobileSelectDone' });
-    expect(done).not.toBeDisabled();
-    fireEvent.click(done);
-    expect(props.onExitSelectMode).toHaveBeenCalledTimes(1);
-  });
-
-  it('선택이 있으면 모바일 입력 모드에서도 바로 복사한다', () => {
-    const props = { ...baseProps(), isMobile: true, readOnly: false, hasSelection: true, onEnterSelectMode: vi.fn() };
-    render(<TerminalContextMenu {...props} />);
-    fireEvent.click(screen.getByRole('button', { name: 'mobileCopySelection' }));
-    expect(props.onCopy).toHaveBeenCalledTimes(1);
-    expect(props.onEnterSelectMode).not.toHaveBeenCalled();
-  });
-
-  it('선택 복사를 전체 복사 바로 아래에 둔다', () => {
-    render(<TerminalContextMenu {...baseProps()} isMobile readOnly hasSelection={true} />);
-    const copyAll = screen.getByRole('button', { name: 'copyAll' });
-    const copy = screen.getByRole('button', { name: 'mobileCopySelection' });
-    expect(copy).toBeEnabled();
-    expect(copyAll.nextElementSibling).toBe(copy);
-  });
-
-  it('모바일 보기 모드에서도 입력창에 붙여넣기를 제공한다', () => {
-    const props = baseProps();
-    render(<TerminalContextMenu {...props} isMobile readOnly hasSelection />);
-    fireEvent.click(screen.getByRole('button', { name: 'paste' }));
-    expect(props.onPaste).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole('button', { name: 'pasteToInput' }));
-    expect(props.onPasteToInput).toHaveBeenCalledOnce();
-    expect(screen.queryByRole('button', { name: 'registerKeyCombination' })).toBeNull();
-  });
-
-  it('shows prompt paste only on mobile and requires a selection', () => {
-    const onPasteSelectionToPrompt = vi.fn();
-    const props = { ...baseProps(), onPasteSelectionToPrompt };
-    const { rerender } = render(<TerminalContextMenu {...props} hasSelection={false} isMobile />);
-    expect(screen.getByRole('button', { name: 'pasteSelectionToPrompt' })).toBeDisabled();
-    rerender(<TerminalContextMenu {...props} hasSelection readOnly />);
-    expect(screen.queryByRole('button', { name: 'pasteSelectionToPrompt' })).toBeNull();
     rerender(<TerminalContextMenu {...props} hasSelection />);
-    expect(screen.queryByRole('button', { name: 'pasteSelectionToPrompt' })).toBeNull();
-    rerender(<TerminalContextMenu {...props} hasSelection readOnly isMobile />);
-    fireEvent.click(screen.getByRole('button', { name: 'pasteSelectionToPrompt' }));
-    expect(onPasteSelectionToPrompt).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'copy' }));
+    expect(props.onCopy).toHaveBeenCalledOnce();
   });
 
-  it('disables mobile quick input when nothing is selected', () => {
-    render(<TerminalContextMenu {...baseProps()} isMobile hasSelection={false} />);
-    expect(screen.getByText('pasteToInput').closest('button')).toBeDisabled();
-  });
-
-  it.each([false, true])('omits selection-to-input while retaining quick input on mobile=%s', (isMobile) => {
+  it('입력창에 붙여넣기는 콜백이 있으면 선택이 없어도 실행된다', () => {
     const props = baseProps();
-    render(<TerminalContextMenu {...props} readOnly hasSelection isMobile={isMobile} />);
-    expect(screen.queryByText('selectionToInput')).toBeNull();
-    fireEvent.click(screen.getByText('pasteToInput'));
+    render(<TerminalContextMenu {...props} isMobile hasSelection={false} />);
+    const item = screen.getByRole('button', { name: 'pasteToInput' });
+    expect(item).toBeEnabled();
+    fireEvent.click(item);
     expect(props.onPasteToInput).toHaveBeenCalledOnce();
+  });
+
+  it('입력창에 붙여넣기 콜백이 없으면 그 항목을 감춘다', () => {
+    render(<TerminalContextMenu {...baseProps()} onPasteToInput={null} isMobile />);
+    expect(screen.queryByRole('button', { name: 'pasteToInput' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'paste' })).toBeTruthy();
   });
 
   it('선택 항목은 콜백이 있을 때만 나온다 (파일 보내기 / 새로고침)', () => {
@@ -273,14 +188,35 @@ describe('TerminalContextMenu', () => {
 
   it('항목을 누르면 그 액션이 실행된다', () => {
     const props = baseProps();
-    render(<TerminalContextMenu {...props} isMobile readOnly hasSelection={true} />);
+    render(<TerminalContextMenu {...props} hasSelection={true} />);
 
-    fireEvent.click(screen.getByText('mobileCopySelection'));
-    expect(props.onCopy).toHaveBeenCalled();
+    fireEvent.click(screen.getByText('copyAll'));
+    expect(props.onCopyAll).toHaveBeenCalled();
 
     fireEvent.click(screen.getByText('scrollToBottom'));
     expect(props.onScrollToBottom).toHaveBeenCalled();
   });
+
+  // Phones have no drag-select, so the text view sits right under the link/copy items there.
+  it('모바일에서는 링크·복사 바로 다음에 "텍스트로 보기" 를 둔다', () => {
+    const links = [{ kind: 'web', text: 'https://example.com' }];
+    render(<TerminalContextMenu {...baseProps()} isMobile hasSelection links={links} onCopyLink={vi.fn()} onScreenDump={vi.fn()} />);
+    const labels = screen.getAllByRole('button').map((b) => b.textContent);
+    expect(labels.slice(0, 4)).toEqual(['copyLink', 'copy', 'viewAsText', 'copyAll']);
+  });
+
+  it('데스크탑에서는 "텍스트로 보기" 가 맨 마지막이고 선택 힌트를 보여준다', () => {
+    render(<TerminalContextMenu {...baseProps()} onScreenDump={vi.fn()} />);
+    const labels = screen.getAllByRole('button').map((b) => b.textContent);
+    expect(labels[labels.length - 1]).toBe('viewAsText');
+    expect(screen.getByText(/selectHint/)).toBeTruthy();
+  });
+
+  it('모바일에서는 선택 힌트를 보여주지 않는다', () => {
+    render(<TerminalContextMenu {...baseProps()} isMobile />);
+    expect(screen.queryByText(/selectHint/)).toBeNull();
+  });
+
 
   it('Escape 로 닫는다', async () => {
     const props = baseProps();
@@ -369,27 +305,52 @@ describe('TerminalContextMenu', () => {
     vi.restoreAllMocks();
   });
 
-  // 링크 복사 — linkUrl + onCopyLink 이 있을 때만
-  it('linkUrl 이 있으면 "링크 복사" 항목을 보여준다', () => {
-    render(<TerminalContextMenu {...baseProps()} linkUrl="https://example.com" onCopyLink={vi.fn()} />);
-    expect(screen.getByText('copyLink')).toBeTruthy();
+  // 링크 복사 — links + onCopyLink 이 있을 때만
+  it('링크가 하나면 "링크 복사" 를 보여주고 누르면 그 텍스트로 onCopyLink 를 부른다', () => {
+    const onCopyLink = vi.fn();
+    render(<TerminalContextMenu {...baseProps()} links={[{ kind: 'web', text: 'https://example.com/a' }]} onCopyLink={onCopyLink} />);
+    fireEvent.click(screen.getByText('copyLink'));
+    expect(onCopyLink).toHaveBeenCalledWith('https://example.com/a');
   });
 
-  it('linkUrl 이 없으면 "링크 복사" 항목을 감춘다', () => {
+  it('파일 경로 하나면 "경로 복사" 로 보여준다', () => {
+    const onCopyLink = vi.fn();
+    render(<TerminalContextMenu {...baseProps()} links={[{ kind: 'file', text: 'src/a.js:12' }]} onCopyLink={onCopyLink} />);
+    expect(screen.queryByText('copyLink')).toBeNull();
+    fireEvent.click(screen.getByText('copyPath'));
+    expect(onCopyLink).toHaveBeenCalledWith('src/a.js:12');
+  });
+
+  it('링크가 여럿이면 각각 짧은 이름으로 보여주고 고른 것을 복사한다', () => {
+    const onCopyLink = vi.fn();
+    const links = [
+      { kind: 'web', text: 'https://www.github.com/org/repo/pull/12' },
+      { kind: 'file', text: 'src/components/Button.tsx:12' },
+    ];
+    render(<TerminalContextMenu {...baseProps()} links={links} onCopyLink={onCopyLink} />);
+    expect(screen.queryByText('copyLink')).toBeNull();
+    const first = screen.getByText(shortLinkLabel(links[0].text));
+    expect(first.textContent).toBe('github.com/org/repo/pull/12');
+    expect(first.closest('button').title).toBe(links[0].text);
+    fireEvent.click(screen.getByText(shortLinkLabel(links[1].text)));
+    expect(onCopyLink).toHaveBeenCalledWith('src/components/Button.tsx:12');
+  });
+
+  it('shortLinkLabel 은 스킴·www 를 떼고 긴 것은 말줄임한다', () => {
+    expect(shortLinkLabel('https://www.example.com/x')).toBe('example.com/x');
+    const long = shortLinkLabel(`https://example.com/${'a'.repeat(60)}`);
+    expect(long.length).toBe(32);
+    expect(long.endsWith('…')).toBe(true);
+  });
+
+  it('links 가 비어 있으면 링크 항목을 감춘다', () => {
     render(<TerminalContextMenu {...baseProps()} onCopyLink={vi.fn()} />);
     expect(screen.queryByText('copyLink')).toBeNull();
   });
 
-  it('onCopyLink 이 없으면 linkUrl 이 있어도 감춘다', () => {
-    render(<TerminalContextMenu {...baseProps()} linkUrl="https://example.com" />);
+  it('onCopyLink 이 없으면 links 가 있어도 감춘다', () => {
+    render(<TerminalContextMenu {...baseProps()} links={[{ kind: 'web', text: 'https://example.com' }]} />);
     expect(screen.queryByText('copyLink')).toBeNull();
-  });
-
-  it('"링크 복사" 항목을 누르면 onCopyLink 가 실행된다', () => {
-    const onCopyLink = vi.fn();
-    render(<TerminalContextMenu {...baseProps()} linkUrl="https://example.com" onCopyLink={onCopyLink} />);
-    fireEvent.click(screen.getByText('copyLink'));
-    expect(onCopyLink).toHaveBeenCalled();
   });
 
   // 텍스트로 보기 — onScreenDump 가 있을 때만

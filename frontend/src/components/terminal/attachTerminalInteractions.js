@@ -8,9 +8,8 @@ import {
 } from '../../utils/terminalMouseSelection';
 import { copyTextToClipboard, uploadImageAndGetPath, pasteWhenConnected, reportClientError } from './terminalHelpers';
 import { uploadWithRetry } from './uploadRetry';
-import { getLinkAtClient, getFileLinkAtClient } from '../../utils/terminalLinkAt';
+import { getLinkAtClient, getFileLinkAtClient, getLinksNearClient } from '../../utils/terminalLinkAt';
 import { tapFocusWithProbe, releaseFocusWhenKeyboardCloses, focusOnlyFromGesture, isIosNavigator } from './tapFocus';
-import attachMobileViewSelection, { clampViewFontSize } from './attachMobileViewSelection';
 
 /**
  * 터미널의 포인터/키보드 배선 — 휠·터치 스크롤 라우팅, 자연스러운 마우스 선택,
@@ -67,9 +66,6 @@ const attachTerminalInteractions = ({
   input,
   getSocket,
   isMobile,
-  isReadOnly = () => false,
-  scrollReadOnly = null,
-  onViewFontSize = null,
   onFileLinkClick = null,
   sessionId,
   // 원격 pane 이면 붙여넣은 이미지가 **그 호스트에** 올라가야 한다.
@@ -124,16 +120,6 @@ const attachTerminalInteractions = ({
     else wheelLineRemainder -= lines;
     if (lines === 0) return true;
 
-    if (isReadOnly()) {
-      if (scrollReadOnly) {
-        scrollReadOnly(Math.sign(lines) * Math.min(MAX_WHEEL_REPORTS[source] ?? 12, Math.abs(lines)),
-          cellFromClientPoint(clientX, clientY));
-      } else if (term.buffer?.active?.type === 'normal') {
-        term.scrollLines(lines);
-      }
-      return true;
-    }
-
     if (shouldClearSelectionOnScroll({ hasSelection: term.hasSelection(), lines })) {
       try { term.clearSelection(); } catch { /* noop */ }
     }
@@ -155,7 +141,7 @@ const attachTerminalInteractions = ({
       bufferType: term.buffer?.active?.type || 'normal',
       mouseTrackingMode: term.modes?.mouseTrackingMode || 'none',
     });
-    if (!isReadOnly() && !routeToPty) { return true; }
+    if (!routeToPty) { return true; }
     handleScrollDelta(e.deltaY, e.deltaMode, e.clientX, e.clientY, 'wheel');
     return false;
   });
@@ -163,10 +149,6 @@ const attachTerminalInteractions = ({
   const handleOverlayWheel = (event) => {
     event.preventDefault();
     event.stopPropagation();
-    if (isReadOnly() && event.ctrlKey && onViewFontSize) {
-      onViewFontSize(clampViewFontSize(term.options.fontSize + (event.deltaY < 0 ? 1 : event.deltaY > 0 ? -1 : 0)));
-      return;
-    }
     handleScrollDelta(event.deltaY, event.deltaMode, event.clientX, event.clientY, 'wheel');
   };
 
@@ -200,7 +182,7 @@ const attachTerminalInteractions = ({
         later(() => setImagePasteState(null), isBlocked ? IMAGE_TOAST_BLOCKED_MS : IMAGE_TOAST_ERROR_MS);
       },
     });
-    if (!data || isReadOnly()) return;
+    if (!data) return;
     // ⚠️ 200 을 받은 것과 경로가 셸에 도착한 것은 다른 사건이다. 재연결 중이면 입력 큐가
     // 4초 뒤 그 항목을 버리므로(STALE_INPUT_MS), 넣을 수 있을 때까지 잠깐 기다린다.
     const inserted = await pasteWhenConnected(term, `${data.path} `, getSocket); // 뒤 공백 — 이어서 타이핑할 수 있게
@@ -216,7 +198,6 @@ const attachTerminalInteractions = ({
   };
 
   const handlePaste = (e) => {
-    if (isReadOnly()) { e.preventDefault(); e.stopPropagation(); return; }
     const cd = e.clipboardData;
     if (!cd) return;
     const imageItem = Array.from(cd.items || []).find(
@@ -265,25 +246,29 @@ const attachTerminalInteractions = ({
         return false;
       }
     }
-    return !isReadOnly();
+    return true;
   });
 
   /* ── 우클릭 메뉴 ────────────────────────────────────────────────────────
      contextmenu 만 막으면 이미 발생한 right-button mousedown 이 xterm 을 통해 원격
      TUI 로 전달돼 앱 자체 메뉴가 터미널 위에 그려진다. mousedown 단계에서 잡는다. */
   let lastRightClickMenuAt = 0;
+  const openContextMenuAt = (x, y) => {
+    const links = getLinksNearClient(term, x, y);
+    setContextMenu({ x, y, hasSelection: !!term.hasSelection(), links });
+  };
   const openContextMenuFromEvent = (e) => {
     e.preventDefault();
     e.stopPropagation();
     e.stopImmediatePropagation?.();
     lastRightClickMenuAt = Date.now();
-    setContextMenu({ x: e.clientX, y: e.clientY, hasSelection: !!term.hasSelection(), linkUrl: getLinkAtClient(term, e.clientX, e.clientY) });
+    openContextMenuAt(e.clientX, e.clientY);
   };
   // Shift+right-click belongs to the app inside the pane (herdr etc.). xterm turns Shift+click
   // into a text selection instead of a mouse report, so the SGR report is sent by hand.
   const SGR_RIGHT_BUTTON = 2;
   let appRightPressed = false;
-  const isPassedToApp = (e) => e.shiftKey && !isMobile() && !isReadOnly();
+  const isPassedToApp = (e) => e.shiftKey && !isMobile();
   const sendRightReport = (e, suffix) => {
     const ws = getSocket();
     if (!ws || ws.readyState !== WebSocket.OPEN) return;
@@ -466,7 +451,6 @@ const attachTerminalInteractions = ({
   let touchMoved = false;
 
   const handleTouchStart = (e) => {
-    if (isReadOnly()) return;
     clearTimeout(longPressTimer);
     touchCancelled = e.touches.length !== 1;
     if (touchCancelled) return;
@@ -483,17 +467,11 @@ const attachTerminalInteractions = ({
     longPressTimer = setTimeout(() => {
       if (isTouchScrolling) return;
       longPressFired = true;
-      if (isMobile() && overlay) {
-        window.dispatchEvent(new CustomEvent('iterm:mobile-select-mode'));
-        viewSelection.beginSelection({ x: touchStartX, y: touchStartY });
-      } else {
-        setContextMenu({ x: touchStartX, y: touchStartY, hasSelection: !!term.hasSelection(), linkUrl: getLinkAtClient(term, touchStartX, touchStartY) });
-      }
+      openContextMenuAt(touchStartX, touchStartY);
     }, LONG_PRESS_MS);
   };
 
   const handleTouchMove = (e) => {
-    if (isReadOnly()) return;
     if (e.touches.length !== 1) return;
     const dy = touchStartY - e.touches[0].clientY; // 양수 = 손가락 위로
     const dx = Math.abs(e.touches[0].clientX - touchStartX);
@@ -531,7 +509,7 @@ const attachTerminalInteractions = ({
 
        ⚠️ 매번 넘기면 터미널에 포커스를 줄 방법이 사라져 TUI 프롬프트에 엔터 한 번을
        못 친다(실제로 그렇게 막혔다). 도크로 돌아가려면 도크를 누르면 된다 — 늘 보인다. */
-    if (isReadOnly() || touchCancelled || isTouchScrolling || longPressFired) return;
+    if (touchCancelled || isTouchScrolling || longPressFired) return;
     if (!touchMoved) {
       const url = getLinkAtClient(term, touchStartX, touchStartY);
       const file = !url && onFileLinkClick ? getFileLinkAtClient(term, touchStartX, touchStartY) : null;
@@ -600,12 +578,8 @@ const attachTerminalInteractions = ({
     overlay.addEventListener('touchcancel', handleTouchCancel);
   }
 
-  const viewSelection = attachMobileViewSelection({ term, overlay, isReadOnly, setContextMenu, onFileLinkClick, onViewFontSize,
-    scroll: (deltaY, x, y) => handleScrollDelta(deltaY, 0, x, y, 'touch') });
-
   return {
     detach: () => {
-      viewSelection.detach();
       cancelNaturalSelection();
       window.removeEventListener('blur', cancelNaturalSelection);
       container.removeEventListener('mousedown', handleRightMouseDown, true);

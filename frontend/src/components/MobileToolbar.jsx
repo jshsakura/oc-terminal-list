@@ -55,8 +55,6 @@ const MobileToolbar = ({
   /* 키가 아닌 고정 항목(대상 선택·히스토리 토글). 입력 도크가 넘겨준다 —
      도크에 두면 도크가 두 줄이 되고, 여기 두면 전체가 키바+입력 두 줄로 끝난다. */
   leading = null,
-  viewOnly = false,
-  modePending = false,
   onOpenSettings = null,
   onPasteToInput = null,
   keySets = [], activeSetId = null, onSelectSet = null, onReorderKeys = null,
@@ -135,14 +133,6 @@ const MobileToolbar = ({
   // 터치로 이미 쏜 뒤 따라오는 합성 mousedown 을 흘려보내는 시각.
   const touchFiredAtRef = useRef(0);
   useEffect(() => () => repeaterRef.current?.stop(), []);
-  useEffect(() => { if (modePending) repeaterRef.current?.stop(); }, [modePending]);
-  useEffect(() => {
-    if (!viewOnly) return;
-    repeaterRef.current?.stop();
-    setCtrlActive(false);
-    setAltActive(false);
-    setShiftActive(false);
-  }, [viewOnly]);
 
   useEffect(() => {
     if (!terminalSessionId) { setTerminalReady(false); return undefined; }
@@ -221,13 +211,13 @@ const MobileToolbar = ({
   const renderItem = (k, idx) => {
     if (k.kind === 'sep') return <Divider key={k.id || `sep-${idx}`} />;
 
-    // Copy enters select mode when nothing is selected; in select mode the same key is the way out.
+    // Phones have no drag-select, so Copy opens the screen as text to copy from.
     if (k.kind === 'copy') {
-      const label = t(viewOnly ? 'mobileSelectDone' : 'mobileCopySelection');
+      const label = t('mobileCopySelection');
       return (
-        <Key key={k.id} tone={k.tone} active={viewOnly} aria-pressed={viewOnly} title={label}
+        <Key key={k.id} tone={k.tone} title={label} aria-label={label}
           onClick={() => onAction?.(k.kind)}>
-          {viewOnly ? <span>{label}</span> : renderKeyContent(k)}
+          {renderKeyContent(k)}
         </Key>
       );
     }
@@ -299,7 +289,6 @@ const MobileToolbar = ({
       <Key
         key={k.id}
         tone={k.tone}
-        disabled={modePending}
         title={k.label}
         onClick={event => { if (event.detail === 0) sendWithModifiers(payload); }}
         onTouchStart={() => {

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { getLinkAtClient, getFileLinkAtClient, normalizeWebUri, wrappedWebLinks } from './terminalLinkAt';
+import { getLinkAtClient, getFileLinkAtClient, getLinksNearClient, normalizeWebUri, wrappedWebLinks } from './terminalLinkAt';
 
 // xterm buffer.getLine 의 미니 목 — translateToString(true) 반환.
 function makeTerm({ text, cols = 80, rows = 24, rect = { left: 0, top: 0, width: 800, height: 480 } }) {
@@ -198,5 +198,49 @@ describe('web URI normalization', () => {
       text: 'https://example.com/a-b',
       range: { start: { x: 2, y: 1 }, end: { x: 3, y: 2 } },
     }]);
+  });
+});
+
+describe('getLinksNearClient', () => {
+  // 80 cols x 24 rows over 800x480 px: one cell is 10x20 px, row 0 is y=0..19.
+  const URL_LINE = 'Check https://example.com/path?q=1 now'; // URL spans cols 6..33
+
+  it('returns the link directly under the touch first', () => {
+    const term = makeTerm({ text: URL_LINE });
+    const links = getLinksNearClient(term, 105, 10);
+    expect(links[0]).toEqual({ kind: 'web', text: 'https://example.com/path?q=1' });
+  });
+
+  it('still finds a URL when the touch lands one cell beside it', () => {
+    const term = makeTerm({ text: URL_LINE });
+    const besideEnd = 345; // col 34, the space after the URL
+    expect(getLinkAtClient(term, besideEnd, 10)).toBeNull();
+    expect(getLinksNearClient(term, besideEnd, 10)).toContainEqual({ kind: 'web', text: 'https://example.com/path?q=1' });
+  });
+
+  it('reports each link once even when several probes hit it', () => {
+    const term = makeTerm({ text: URL_LINE });
+    const texts = getLinksNearClient(term, 155, 10).map((link) => link.text);
+    expect(texts.filter((text) => text === 'https://example.com/path?q=1')).toHaveLength(1);
+    expect(new Set(texts).size).toBe(texts.length);
+  });
+
+  it('orders neighbors nearest first and caps the list at three', () => {
+    const term = makeTerm({ text: 'a https://a.com b https://b.com c' }); // a.com 2..14, b.com 18..30
+    const web = getLinksNearClient(term, 165, 10).filter((link) => link.kind === 'web');
+    expect(web.map((link) => link.text)).toEqual(['https://a.com', 'https://b.com']);
+    expect(getLinksNearClient(term, 165, 10).length).toBeLessThanOrEqual(3);
+  });
+
+  it('includes file paths and can leave them out', () => {
+    const term = makeTerm({ text: 'see src/main.js:12:4 here' });
+    expect(getLinksNearClient(term, 85, 10)).toContainEqual({ kind: 'file', text: 'src/main.js:12:4' });
+    expect(getLinksNearClient(term, 85, 10, { includeFiles: false })).toEqual([]);
+  });
+
+  it('returns nothing away from any link or when the terminal cannot be measured', () => {
+    expect(getLinksNearClient(makeTerm({ text: 'just some plain text' }), 100, 10)).toEqual([]);
+    const unmeasured = makeTerm({ text: URL_LINE, rect: { left: 0, top: 0, width: 0, height: 0 } });
+    expect(getLinksNearClient(unmeasured, 105, 10)).toEqual([]);
   });
 });

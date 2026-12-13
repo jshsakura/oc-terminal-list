@@ -7,7 +7,7 @@
  * Terminal.jsx 에서 로직 변경 없이 추출.
  */
 import { useState, useLayoutEffect, useRef } from 'react';
-import { Check, Copy, ClipboardPaste, Scissors, ChevronsDown, RefreshCw, KeyRound, Upload, Link as LinkIcon, FileText } from 'lucide-react';
+import { Copy, ClipboardPaste, Scissors, ChevronsDown, RefreshCw, KeyRound, Upload, Link as LinkIcon, FileText } from 'lucide-react';
 import { tokens } from '../../styles/tokens';
 import { MOBILE_CONTROL } from '../../styles/mobileControl';
 import { glassDividerStyle, glassMenuStyle } from '../../styles/glass';
@@ -175,7 +175,15 @@ export const AuthPromptOverlay = ({ prompt, themeUi, t, onSubmit, onCancel }) =>
   );
 };
 
-export const TerminalContextMenu = ({ x, y, hasSelection, linkUrl, themeUi, t, onCopy, onCopyLink, onCopyAll, onPaste, onPasteToInput, onPasteSelectionToPrompt, onRefresh, onScrollToBottom, onUploadFile, onScreenDump, onClose, onEnterSelectMode, onExitSelectMode, readOnly = false, isMobile = false }) => {
+const LINK_LABEL_MAX = 32;
+
+// "github.com/org/repo/pull/12" reads better in a narrow menu than "https://github.com/…".
+export const shortLinkLabel = (text) => {
+  const bare = text.replace(/^https?:\/\//i, '').replace(/^www\./i, '');
+  return bare.length > LINK_LABEL_MAX ? `${bare.slice(0, LINK_LABEL_MAX - 1)}…` : bare;
+};
+
+export const TerminalContextMenu = ({ x, y, hasSelection, links = [], themeUi, t, onCopy, onCopyLink, onCopyAll, onPaste, onPasteToInput, onRefresh, onScrollToBottom, onUploadFile, onScreenDump, onClose, isMobile = false }) => {
   const ref = useRef(null);
   const [pos, setPos] = useState({ x, y });
   const [measured, setMeasured] = useState(false);
@@ -222,48 +230,40 @@ export const TerminalContextMenu = ({ x, y, hasSelection, linkUrl, themeUi, t, o
   }, [x, y]);
 
   const items = [];
-  if (linkUrl && onCopyLink) {
-    items.push({ icon: LinkIcon, label: t('copyLink') || 'Copy link', action: onCopyLink });
-  }
-  items.push({ icon: Scissors, label: t('copyAll') || 'Copy all', action: onCopyAll });
-  // Desktop drag already auto-copies, so the item is phone-only. In input mode with nothing
-  // selected it leads into view mode, the only place drag-select exists.
-  if (isMobile && readOnly && onExitSelectMode) {
-    // Select mode: the same item is the way out (copies whatever is selected first).
-    items.push({ icon: Check, label: t('mobileSelectDone') || 'Exit copy selection', action: onExitSelectMode });
-  } else if (isMobile) {
-    const canEnterSelectMode = !hasSelection && !readOnly && onEnterSelectMode;
-    items.push({
-      icon: Copy,
-      label: t('mobileCopySelection') || 'Copy selection',
-      action: canEnterSelectMode ? onEnterSelectMode : onCopy,
-      disabled: !hasSelection && !canEnterSelectMode,
+  if (onCopyLink) {
+    // One link: a plain "Copy link". Several near the finger: name each so the right one is picked.
+    links.forEach((link) => {
+      const label = links.length === 1
+        ? (link.kind === 'file' ? t('copyPath') : t('copyLink'))
+        : shortLinkLabel(link.text);
+      items.push({ icon: LinkIcon, label, title: link.text, action: () => onCopyLink(link.text) });
     });
   }
-  if (isMobile || !readOnly) {
-    items.push({ icon: ClipboardPaste, label: t('paste') || 'Paste', action: onPaste });
+  if (hasSelection && onCopy) {
+    items.push({ icon: Copy, label: t('copy') || 'Copy', action: onCopy });
   }
-  if (isMobile && onPasteSelectionToPrompt) {
-    items.push({ icon: ClipboardPaste, label: t('pasteSelectionToPrompt') || 'Paste into prompt',
-      action: onPasteSelectionToPrompt, disabled: !hasSelection });
+  // Phones have no drag-select; the text view is how part of the screen gets copied.
+  if (isMobile && onScreenDump) {
+    items.push({ icon: FileText, label: t('viewAsText') || 'View as text', action: onScreenDump });
   }
+  items.push({ icon: Scissors, label: t('copyAll') || 'Copy all', action: onCopyAll });
+  items.push({ icon: ClipboardPaste, label: t('paste') || 'Paste', action: onPaste });
   if (onPasteToInput) {
-    items.push({ icon: ClipboardPaste, label: t('pasteToInput') || 'Paste into Quick Input',
-      action: onPasteToInput, disabled: isMobile && !hasSelection });
+    items.push({ icon: ClipboardPaste, label: t('pasteToInput') || 'Paste into Quick Input', action: onPasteToInput });
   }
-  if (!readOnly && onUploadFile) {
+  if (onUploadFile) {
     items.push({ icon: Upload, label: t('sendFile') || 'Send file', action: onUploadFile });
   }
   if (onRefresh) {
     items.push({ icon: RefreshCw, label: t('refresh') || 'Refresh', action: onRefresh });
   }
   items.push({ icon: ChevronsDown, label: t('scrollToBottom') || 'Scroll to bottom', action: onScrollToBottom });
-  if (onScreenDump) {
+  if (!isMobile && onScreenDump) {
     items.push({ icon: FileText, label: t('viewAsText') || 'View as text', action: onScreenDump });
   }
 
   const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform || navigator.userAgent);
-  const selectHint = readOnly ? t('mobileSelectGesture') : (isMac ? (t('selectHintMac') || 'Option+drag to select') : (t('selectHint') || 'Shift+drag to select'));
+  const selectHint = isMobile ? null : (isMac ? (t('selectHintMac') || 'Option+drag to select') : (t('selectHint') || 'Shift+drag to select'));
 
   return (
     <div
@@ -291,6 +291,7 @@ export const TerminalContextMenu = ({ x, y, hasSelection, linkUrl, themeUi, t, o
         <button
           key={i}
           onClick={item.action}
+          title={item.title}
           disabled={item.disabled}
           style={{
             display: 'flex',
@@ -316,8 +317,8 @@ export const TerminalContextMenu = ({ x, y, hasSelection, linkUrl, themeUi, t, o
           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.label}</span>
         </button>
       ))}
-      <div style={glassDividerStyle(themeUi, { margin: '3px 0' })} />
-      <div style={{
+      {selectHint && <div style={glassDividerStyle(themeUi, { margin: '3px 0' })} />}
+      {selectHint && <div style={{
         padding: `${tokens.space['0.5']} ${tokens.space['2']}`,
         lineHeight: tokens.fontSize['14'],
         fontSize: tokens.fontSize['11'],
@@ -327,7 +328,7 @@ export const TerminalContextMenu = ({ x, y, hasSelection, linkUrl, themeUi, t, o
         letterSpacing: '0.01em',
       }}>
         {selectHint}
-      </div>
+      </div>}
     </div>
   );
 };

@@ -110,3 +110,45 @@ export function getFileLinkAtClient(term, clientX, clientY) {
   return wrappedFileLinkAtCell(term.buffer.active, hit.targetRow, hit.col)
     || findFileLinks(hit.text).find(link => hit.index >= link.start && hit.index < link.end) || null;
 }
+
+// A finger is wider than a cell, so a long-press that lands just beside a link should
+// still find it. Probe nearby cells in order of distance, nearest first.
+const NEAR_PROBES = [[0, 0], [-1, 0], [1, 0], [-2, 0], [2, 0], [-3, 0], [3, 0], [0, -1], [0, 1], [-2, -1], [2, -1], [-2, 1], [2, 1]];
+const MAX_NEAR_LINKS = 3;
+
+function cellSize(term) {
+  const dims = term._core?._renderService?.dimensions?.css?.cell;
+  const screen = term?.element?.querySelector?.('.xterm-screen') || term?.element;
+  const rect = screen?.getBoundingClientRect?.();
+  return {
+    width: dims?.width || (rect?.width ? rect.width / term.cols : 0),
+    height: dims?.height || (rect?.height ? rect.height / term.rows : 0),
+  };
+}
+
+const fileLinkText = (file) => file.path + (file.line ? `:${file.line}${file.column ? `:${file.column}` : ''}` : '');
+
+/** Links worth offering for a long-press at (x, y): web URLs and file paths, the one under
+    the finger first, then neighbors. Wrapped URLs come back whole. */
+export function getLinksNearClient(term, clientX, clientY, { includeFiles = true } = {}) {
+  const { width, height } = cellSize(term);
+  const found = [];
+  const seen = new Set();
+  const add = (kind, text) => {
+    if (!text || seen.has(text)) { return; }
+    seen.add(text);
+    found.push({ kind, text });
+  };
+  for (const [dx, dy] of NEAR_PROBES) {
+    if (found.length >= MAX_NEAR_LINKS) { break; }
+    if ((dx || dy) && !(width && height)) { break; }
+    const x = clientX + dx * width;
+    const y = clientY + dy * height;
+    add('web', getLinkAtClient(term, x, y));
+    if (includeFiles) {
+      const file = getFileLinkAtClient(term, x, y);
+      if (file) { add('file', fileLinkText(file)); }
+    }
+  }
+  return found.slice(0, MAX_NEAR_LINKS);
+}

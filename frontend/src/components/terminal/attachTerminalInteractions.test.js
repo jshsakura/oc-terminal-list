@@ -10,11 +10,11 @@ vi.mock('./terminalHelpers', async (importOriginal) => ({
 
 vi.mock('../../utils/terminalLinkAt', async (importOriginal) => {
   const links = await importOriginal();
-  return { ...links, getLinkAtClient: vi.fn(links.getLinkAtClient) };
+  return { ...links, getLinkAtClient: vi.fn(links.getLinkAtClient), getLinksNearClient: vi.fn(links.getLinksNearClient) };
 });
 
 import attachTerminalInteractions, { isImeModeKey } from './attachTerminalInteractions';
-import { getLinkAtClient } from '../../utils/terminalLinkAt';
+import { getLinkAtClient, getLinksNearClient } from '../../utils/terminalLinkAt';
 import { copyTextToClipboard, uploadImageAndGetPath } from './terminalHelpers';
 
 /* 휠/터치 라우팅은 실기기 회귀가 가장 잦은 곳이다(마우스로는 재현이 안 된다).
@@ -120,25 +120,6 @@ describe('attachTerminalInteractions', () => {
   });
 
   describe('휠 스크롤 라우팅', () => {
-    it('view mode taps never focus and scrolling uses history without sending mouse input', () => {
-      const scrollReadOnly = vi.fn();
-      term.buffer.active.type = 'alternate';
-      mount({ isMobile: () => true, isReadOnly: () => true, scrollReadOnly });
-      overlay.dispatchEvent(touchEvent('touchstart', 20, 200));
-      overlay.dispatchEvent(touchEvent('touchend', 20, 200));
-      expect(term.focus).not.toHaveBeenCalled();
-      overlay.dispatchEvent(touchEvent('touchstart', 20, 200));
-      overlay.dispatchEvent(touchEvent('touchmove', 20, 100));
-      overlay.dispatchEvent(touchEvent('touchend', 20, 100));
-      expect(scrollReadOnly).toHaveBeenCalled();
-      expect(input.push).not.toHaveBeenCalled();
-      const paste = new Event('paste', { bubbles: true, cancelable: true });
-      paste.clipboardData = { items: [], getData: () => 'unwanted command' };
-      container.dispatchEvent(paste);
-      expect(paste.defaultPrevented).toBe(true);
-      expect(term.paste).not.toHaveBeenCalled();
-    });
-
     it('cancelled and multi-touch gestures do not open the keyboard or a long-press menu', () => {
       vi.useFakeTimers();
       try {
@@ -158,23 +139,6 @@ describe('attachTerminalInteractions', () => {
       } finally { vi.useRealTimers(); }
     });
     const wheel = (deltaY, deltaMode = 0) => term.handlers.wheel({ deltaY, deltaMode, clientX: 55, clientY: 45 });
-
-    it('일반 버퍼의 보기 모드 휠도 읽기 전용 탐색을 거치며 입력을 보내지 않는다', () => {
-      const scrollReadOnly = vi.fn();
-      mount({ isReadOnly: () => true, scrollReadOnly });
-
-      expect(wheel(-2000)).toBe(false);
-      expect(scrollReadOnly).toHaveBeenCalledWith(-12, { col: 6, row: 3 });
-      expect(term.scrollLines).not.toHaveBeenCalled();
-      expect(input.push).not.toHaveBeenCalled();
-
-      handle.detach();
-      scrollReadOnly.mockClear();
-      mount({ isReadOnly: () => true });
-      expect(wheel(-60)).toBe(false);
-      expect(term.scrollLines).toHaveBeenCalledWith(-3);
-      expect(input.push).not.toHaveBeenCalled();
-    });
 
     it('일반 버퍼에서는 픽셀 휠 이벤트를 xterm 기본 처리에 그대로 넘긴다', () => {
       mount();
@@ -256,30 +220,6 @@ describe('attachTerminalInteractions', () => {
   });
 
   describe('모바일 터치', () => {
-    it('routes wheel events on the overlay through read-only history without terminal input', () => {
-      const scrollReadOnly = vi.fn();
-      term.buffer.active.type = 'alternate';
-      mount({ isMobile: () => true, isReadOnly: () => true, scrollReadOnly });
-      const event = new WheelEvent('wheel', { deltaY: -120, clientX: 100, clientY: 200, cancelable: true });
-      overlay.dispatchEvent(event);
-      expect(scrollReadOnly).toHaveBeenCalledWith(-6, { col: 11, row: 11 });
-      expect(event.defaultPrevented).toBe(true);
-      expect(input.push).not.toHaveBeenCalled();
-      handle.detach();
-      scrollReadOnly.mockClear();
-      overlay.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
-      expect(scrollReadOnly).not.toHaveBeenCalled();
-    });
-    it('uses Ctrl+wheel for view zoom without seeking history', () => {
-      const onViewFontSize = vi.fn();
-      const scrollReadOnly = vi.fn();
-      term.options = { fontSize: 13 };
-      mount({ isReadOnly: () => true, scrollReadOnly, onViewFontSize });
-      overlay.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, ctrlKey: true }));
-      expect(onViewFontSize).toHaveBeenCalledWith(14);
-      expect(scrollReadOnly).not.toHaveBeenCalled();
-      expect(input.push).not.toHaveBeenCalled();
-    });
     describe('iOS 에서는 탭을 사용자 조작으로 남긴다', () => {
       const setUa = (ua) => Object.defineProperty(navigator, 'userAgent', { value: ua, configurable: true });
       const original = navigator.userAgent;
@@ -438,37 +378,23 @@ describe('attachTerminalInteractions', () => {
       expect(term.focus).not.toHaveBeenCalled();
     });
 
-    it('starts mobile selection on hold and continues the same drag before opening the menu', async () => {
-      let readOnly = false;
-      const enter = vi.fn(() => { readOnly = true; });
-      window.addEventListener('iterm:mobile-select-mode', enter);
-      try {
-        mount({ isMobile: () => true, isReadOnly: () => readOnly });
-        overlay.dispatchEvent(touchEvent('touchstart', 120, 220));
-        overlay.dispatchEvent(touchEvent('touchmove', 122, 222));
-        await new Promise(resolve => setTimeout(resolve, 560));
-        expect(enter).toHaveBeenCalledOnce();
-        expect(term.select).toHaveBeenCalled();
-        expect(setContextMenu).not.toHaveBeenCalled();
-        overlay.dispatchEvent(touchEvent('touchmove', 160, 260));
-        expect(term.select).toHaveBeenLastCalledWith(12, 11, 165);
-        const ended = touchEvent('touchend', 160, 260);
-        ended.touches = [];
-        overlay.dispatchEvent(ended);
-        expect(setContextMenu).toHaveBeenCalledOnce();
-        expect(term.focus).not.toHaveBeenCalled();
-        expect(input.push).not.toHaveBeenCalled();
-      } finally {
-        window.removeEventListener('iterm:mobile-select-mode', enter);
-      }
-    });
-
     it('길게 누르면 컨텍스트 메뉴를 연다', async () => {
       mount();
       overlay.dispatchEvent(touchEvent('touchstart', 120, 220));
       await new Promise((r) => setTimeout(r, 560)); // LONG_PRESS_MS = 500
 
-      expect(setContextMenu).toHaveBeenCalledWith({ x: 120, y: 220, hasSelection: false, linkUrl: null });
+      expect(setContextMenu).toHaveBeenCalledWith({ x: 120, y: 220, hasSelection: false, links: [] });
+    });
+
+    it('길게 누른 자리 근처의 링크를 메뉴에 넘긴다', async () => {
+      const links = [{ kind: 'web', text: 'https://example.com' }, { kind: 'file', text: 'src/a.js:3' }];
+      vi.mocked(getLinksNearClient).mockReturnValueOnce(links);
+      mount({ isMobile: () => true });
+      overlay.dispatchEvent(touchEvent('touchstart', 120, 220));
+      await new Promise((r) => setTimeout(r, 560));
+
+      expect(getLinksNearClient).toHaveBeenCalledWith(term, 120, 220);
+      expect(setContextMenu).toHaveBeenCalledWith({ x: 120, y: 220, hasSelection: false, links });
     });
 
     it('스크롤 중이면 롱프레스가 뜨지 않는다', async () => {
@@ -490,7 +416,7 @@ describe('attachTerminalInteractions', () => {
       mount();
       rightDown();
 
-      expect(setContextMenu).toHaveBeenCalledWith({ x: 30, y: 40, hasSelection: false, linkUrl: null });
+      expect(setContextMenu).toHaveBeenCalledWith({ x: 30, y: 40, hasSelection: false, links: [] });
     });
 
     it('뒤따르는 contextmenu 는 중복으로 열지 않는다', () => {

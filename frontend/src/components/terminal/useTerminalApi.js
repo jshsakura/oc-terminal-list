@@ -16,12 +16,11 @@ const useTerminalApi = ({ refs, forwardedRef, sessionId, paneId, tabId, isReady 
   const {
     xtermRef, wsRef, searchAddonRef, iosHangulRef, inputPreviewRef,
     enqueueInputRef, forceScrollToBottomRef, fitNowRef, webglRef,
-    lastDimsRef, evictedRef, endedRef, hasContentRef, readOnlyRef, prepareInputModeRef, finishViewingRef,
+    lastDimsRef, evictedRef, endedRef, hasContentRef, finishViewingRef,
   } = refs;
 
   // 입력 큐를 우선 태우고(순서 보존·백프레셔), 큐가 없으면 소켓으로 직접.
   const sendData = useCallback((data) => {
-    if (readOnlyRef?.current) return false;
     const original = data;
     data = iosHangulRef?.current?.prepareInput(data) ?? data;
     // Backspace may only edit a local composing character.
@@ -39,18 +38,17 @@ const useTerminalApi = ({ refs, forwardedRef, sessionId, paneId, tabId, isReady 
       if (options.separateTrailingEnterMs) {
         socket.send(data.slice(0, -1));
         setTimeout(() => {
-          if (!readOnlyRef?.current && wsRef.current === socket && socket.readyState === WebSocket.OPEN) socket.send('\r');
+          if (wsRef.current === socket && socket.readyState === WebSocket.OPEN) socket.send('\r');
         }, options.separateTrailingEnterMs);
       } else socket.send(data);
       return true;
     }
     return false;
-  }, [sessionId, enqueueInputRef, wsRef, iosHangulRef, inputPreviewRef, readOnlyRef]);
+  }, [sessionId, enqueueInputRef, wsRef, iosHangulRef, inputPreviewRef]);
 
   // Normalize Enter and drop queued wheel reports. iOS text keeps FIFO order;
   // other clients retain command priority ahead of ordinary queued input.
   const sendCommand = useCallback((command) => {
-    if (readOnlyRef?.current) return false;
     if (typeof command !== 'string' || !command.trim()) return false;
     try { pushCommandHistory(sessionId, command); } catch { /* noop */ }
     try { forceScrollToBottomRef.current?.(); } catch { /* noop */ }
@@ -71,27 +69,23 @@ const useTerminalApi = ({ refs, forwardedRef, sessionId, paneId, tabId, isReady 
       const socket = wsRef.current;
       socket.send(payload.slice(0, -1));
       setTimeout(() => {
-        if (!readOnlyRef?.current && wsRef.current === socket && socket.readyState === WebSocket.OPEN) socket.send('\r');
+        if (wsRef.current === socket && socket.readyState === WebSocket.OPEN) socket.send('\r');
       }, 40);
       return true;
     }
     return false;
-  }, [sessionId, enqueueInputRef, forceScrollToBottomRef, wsRef, iosHangulRef, inputPreviewRef, readOnlyRef]);
+  }, [sessionId, enqueueInputRef, forceScrollToBottomRef, wsRef, iosHangulRef, inputPreviewRef]);
 
   useImperativeHandle(forwardedRef, () => ({ sendData, sendCommand }), [sendData, sendCommand]);
 
   const getSelection = useCallback(() => xtermRef.current?.getSelection() || '', [xtermRef]);
 
   const scrollToBottom = useCallback(() => {
-    if (readOnlyRef?.current) {
-      xtermRef.current?.clearSelection();
-      return finishViewingRef?.current?.({ toBottom: true }) ?? false;
-    }
     forceScrollToBottomRef.current?.();
     // tmux copy-mode and mouse apps (claude) scroll out of xterm's sight. The server's bottom
     // action leaves copy-mode and sends Ctrl+End to a mouse app — its own "jump to bottom".
     return finishViewingRef?.current?.({ toBottom: true }) ?? true;
-  }, [forceScrollToBottomRef, readOnlyRef, finishViewingRef, xtermRef]);
+  }, [forceScrollToBottomRef, finishViewingRef]);
 
   /* 페이지/라인 단위 스크롤 — xterm 의 클라이언트 스크롤백만 만진다.
      PgUp/PgDn escape 를 PTY 로 보내면 셸/에디터가 해석 못 해 `^[[5~` 가 파일에 박힌다.
@@ -168,11 +162,10 @@ const useTerminalApi = ({ refs, forwardedRef, sessionId, paneId, tabId, isReady 
   }, [getBufferText]);
 
   const focus = useCallback(() => {
-    if (readOnlyRef?.current) return;
     xtermRef.current?.focus();
     // 포커스 복귀 = 활동 → 타이핑 전에 미리 WebGL 을 재부착해 repaint 가 눈에 안 띄게.
     webglRef.current?.noteActivity();
-  }, [xtermRef, webglRef, readOnlyRef]);
+  }, [xtermRef, webglRef]);
 
   const clear = useCallback(() => {
     xtermRef.current?.clear();
@@ -198,8 +191,7 @@ const useTerminalApi = ({ refs, forwardedRef, sessionId, paneId, tabId, isReady 
     window.terminalSessions[sessionId] = {
       sendData,
       sendCommand,
-      paste: text => { if (!readOnlyRef?.current) xtermRef.current?.paste(text); },
-      prepareInputMode: () => prepareInputModeRef?.current?.() ?? true,
+      paste: text => { xtermRef.current?.paste(text); },
       getSelection,
       getBufferText,
       getInputLine,
@@ -255,7 +247,7 @@ const useTerminalApi = ({ refs, forwardedRef, sessionId, paneId, tabId, isReady 
     sendData, sendCommand, getSelection, getBufferText, getInputLine, copyAll,
     scrollToBottom, scrollToTop, scrollPages, scrollLines,
     focus, clear, searchNext, searchPrevious, closeSearch,
-    xtermRef, wsRef, fitNowRef, lastDimsRef, evictedRef, endedRef, hasContentRef, prepareInputModeRef,
+    xtermRef, wsRef, fitNowRef, lastDimsRef, evictedRef, endedRef, hasContentRef,
   ]);
 
   return { sendData, sendCommand, copyAll, focus };
