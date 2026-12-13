@@ -1,4 +1,3 @@
-import TerminalNamedLinksAddon from './TerminalNamedLinksAddon';
 import { normalizeWebUri, wrappedWebLinks } from '../../utils/terminalLinkAt';
 import { Terminal } from '@xterm/xterm';
 import registerOsc52 from './osc52Clipboard';
@@ -101,7 +100,6 @@ const createXtermInstance = ({ container, settings, theme, paneId, sessionId, on
     onEdgeGutter?.(measureTerminalFit(this._terminal, null));
   };
 
-  term.loadAddon(new TerminalNamedLinksAddon({ onFileLinkClick }));
   term.registerLinkProvider({
     provideLinks(bufferLineNumber, callback) {
       callback(wrappedWebLinks(term.buffer.active, bufferLineNumber - 1).map(link => ({

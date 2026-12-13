@@ -1,4 +1,3 @@
-import { showTerminalLinkTarget, toggleTerminalNamedLink } from './TerminalNamedLinksAddon';
 import createTerminalGeometry from '../../utils/terminalGeometry';
 import { focusCommandDock } from '../commandinput/focusDock';
 import {
@@ -534,14 +533,9 @@ const attachTerminalInteractions = ({
        못 친다(실제로 그렇게 막혔다). 도크로 돌아가려면 도크를 누르면 된다 — 늘 보인다. */
     if (isReadOnly() || touchCancelled || isTouchScrolling || longPressFired) return;
     if (!touchMoved) {
-      if (toggleTerminalNamedLink(term, { x: touchStartX, y: touchStartY })) {
-        event.stopPropagation();
-        return;
-      }
       const url = getLinkAtClient(term, touchStartX, touchStartY);
       const file = !url && onFileLinkClick ? getFileLinkAtClient(term, touchStartX, touchStartY) : null;
       if (url || file) {
-        showTerminalLinkTarget(term, url || file.path, { x: touchStartX, y: touchStartY });
         event.stopPropagation();
         if (url) {
           window.open(url, '_blank', 'noopener,noreferrer');

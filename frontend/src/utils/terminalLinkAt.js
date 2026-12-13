@@ -1,4 +1,3 @@
-import { getPresentedNamedLinks, rangeContainsCell, namedFileLink, terminalNamedLinkPresentations } from './terminalNamedLinks';
 import { findFileLinks, fileLinkFromUri, MAX_WRAPPED_ROWS, wrappedFileLinkAtCell } from './terminalFileLinks';
 import { findUrlLinks, readRow } from './terminalUrlLinks';
 
@@ -86,24 +85,12 @@ export function normalizeWebUri(uri) {
   }
 }
 
-function namedHit(term, hit) {
-  const presentation = terminalNamedLinkPresentations.get(term);
-  const links = presentation ? presentation.links(hit.targetRow, hit.targetRow) : getPresentedNamedLinks(term, hit.targetRow, hit.targetRow);
-  for (const link of links) {
-    if (rangeContainsCell(link.labelRange, hit.targetRow, hit.col)) { return { link, label: true }; }
-    if (link.hiddenRanges.some(range => rangeContainsCell(range, hit.targetRow, hit.col))) { return { link, label: false }; }
-  }
-  return null;
-}
-
 export function getLinkAtClient(term, clientX, clientY) {
   const hit = cellAtClient(term, clientX, clientY);
   if (!hit) return null;
   if (hit.uri) {
     return normalizeWebUri(hit.uri);
   }
-  const named = namedHit(term, hit);
-  if (named) { return named.label && named.link.kind === 'web' ? named.link.target : null; }
   const wrapped = wrappedWebLinks(term.buffer.active, hit.targetRow).find(({ range }) =>
     (hit.targetRow + 1 > range.start.y || hit.col + 1 >= range.start.x)
     && (hit.targetRow + 1 < range.end.y || hit.col + 1 <= range.end.x));
@@ -120,8 +107,6 @@ export function getFileLinkAtClient(term, clientX, clientY) {
   if (hit.uri) {
     return fileLinkFromUri(hit.uri);
   }
-  const named = namedHit(term, hit);
-  if (named) { return named.label && named.link.kind === 'file' ? namedFileLink(named.link.target) : null; }
   return wrappedFileLinkAtCell(term.buffer.active, hit.targetRow, hit.col)
     || findFileLinks(hit.text).find(link => hit.index >= link.start && hit.index < link.end) || null;
 }

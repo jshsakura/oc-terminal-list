@@ -1,4 +1,3 @@
-import { showTerminalLinkTarget, toggleTerminalNamedLink } from './TerminalNamedLinksAddon';
 import createTerminalGeometry from '../../utils/terminalGeometry';
 import { selectionArgsFromCells, selectionArgsFromEdges } from '../../utils/terminalMouseSelection';
 import { getLinkAtClient, getFileLinkAtClient } from '../../utils/terminalLinkAt';
@@ -125,17 +124,14 @@ export default function attachMobileViewSelection({ term, overlay, isReadOnly,
     }
     term.clearSelection();
     const { x, y } = completed.origin;
-    if (toggleTerminalNamedLink(term, { x, y })) { return; }
     const url = getLinkAtClient(term, x, y);
     // This must stay in touchend/mouseup to retain the browser's user activation.
     if (url) {
-      showTerminalLinkTarget(term, url, { x, y });
       window.open(url, '_blank', 'noopener,noreferrer');
     }
     else if (onFileLinkClick) {
       const file = getFileLinkAtClient(term, x, y);
       if (file) {
-        showTerminalLinkTarget(term, file.path, { x, y });
         onFileLinkClick(file);
       }
     }
