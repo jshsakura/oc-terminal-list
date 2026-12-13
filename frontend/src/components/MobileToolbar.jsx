@@ -356,14 +356,6 @@ const MobileToolbar = ({
       `}</style>
 
       <div data-testid="mobile-toolbar" style={styles.toolbar}>
-        {viewOnly && (
-          <div style={styles.pinned}>
-            <Key tone="accent" disabled={modePending} aria-busy={modePending}
-              title={t('mobileEscapeToInputHint')} aria-label={t('mobileEscapeToInputHint')}
-              onMouseDown={(e) => e.preventDefault()} onClick={() => onAction?.('escapeToInput')}>{t('mobileEscapeToInput')}</Key>
-            <Divider />
-          </div>
-        )}
         {(selectedSet || onOpenSettings) && <div ref={setsRef} style={{ ...styles.pinned, position: 'relative' }}>
           <Key aria-label={t('switchKeySet')} title={t('switchKeySet')} aria-haspopup="menu" aria-expanded={setsOpen}
             onMouseDown={event => event.preventDefault()} onClick={() => setSetsOpen(open => !open)}>

@@ -1337,8 +1337,6 @@ function App() {
                 Promise.resolve(session.scrollToBottom?.()).then((ok) => {
                   if (ok === false) setNotification({ isOpen: true, message: t('mobileBottomError'), type: 'error' });
                 }).catch(() => setNotification({ isOpen: true, message: t('mobileBottomError'), type: 'error' }));
-              } else if (type === 'escapeToInput') {
-                enableMobileInput(false, terminalKey);
               }
             }}
             language={settings.language}

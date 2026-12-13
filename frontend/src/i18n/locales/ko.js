@@ -497,8 +497,6 @@ export const ko = {
     mobileSelectGesture: '길게 누른 뒤 드래그하여 선택',
     mobileSelectionHint: '길게 누르거나 끌어서 선택합니다. 선택 복사 종료를 누르면 복사하고 입력으로 돌아갑니다.',
     mobileBottom: '맨 아래로',
-    mobileEscapeToInput: 'Esc · 입력',
-    mobileEscapeToInputHint: 'Esc로 맨 아래로 이동하고 입력 모드로 전환',
     mobileBottomError: '맨 아래로 이동하지 못했습니다. 연결을 확인한 뒤 다시 눌러 주세요.',
     pageUp: '페이지 업',
     pageDown: '페이지 다운',

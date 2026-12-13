@@ -30,26 +30,10 @@ describe('MobileToolbar 양 끝 고정', () => {
 });
 
 describe('MobileToolbar quick input', () => {
-  it('shows the Esc action only in select mode, with no view/input toggle', () => {
-    const onAction = vi.fn();
-    const onSendKey = vi.fn();
-    const name = 'Return to the bottom with Esc and switch to input mode';
-    const { rerender } = render(<MobileToolbar language="en" viewOnly onAction={onAction} onSendKey={onSendKey} />);
+  it('shows no Esc or view/input toggle button in select mode', () => {
+    render(<MobileToolbar language="en" viewOnly onAction={vi.fn()} />);
     expect(screen.queryByRole('button', { name: /Switch to (input|view) mode/ })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name }));
-    expect(onAction).toHaveBeenCalledExactlyOnceWith('escapeToInput');
-    expect(onSendKey).not.toHaveBeenCalled();
-    rerender(<MobileToolbar language="en" />);
-    expect(screen.queryByRole('button', { name })).toBeNull();
-  });
-
-  it('blocks the Esc action while returning from terminal history', () => {
-    const onAction = vi.fn();
-    render(<MobileToolbar language="en" viewOnly modePending onAction={onAction} />);
-    const escape = screen.getByRole('button', { name: 'Return to the bottom with Esc and switch to input mode' });
-    expect(escape).toBeDisabled();
-    fireEvent.click(escape);
-    expect(onAction).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: /switch to input mode/i })).toBeNull();
   });
 
   it('keeps quick input in view mode and puts settings in the keyboard popup', () => {
@@ -64,8 +48,8 @@ describe('MobileToolbar quick input', () => {
     expect(container.querySelector('.mobile-toolbar-scroll .lucide-settings')).toBeNull();
     const picker = screen.getByRole('button', { name: 'Choose quick bar set' });
     const buttons = [...container.querySelectorAll('button')];
-    expect(buttons[1]).toBe(picker);
-    expect(buttons[2]).toBe(screen.getByTitle('Quick Input'));
+    expect(buttons[0]).toBe(picker);
+    expect(buttons[1]).toBe(screen.getByTitle('Quick Input'));
     expect(picker.querySelector('.lucide-keyboard')).toBeInTheDocument();
     expect(picker.textContent).toBe('');
     fireEvent.click(picker);

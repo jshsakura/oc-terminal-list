@@ -494,8 +494,6 @@ export const en = {
     mobileSelectGesture: 'Hold and drag to select',
     mobileSelectionHint: 'Hold or drag to select. Tap Exit copy selection to copy and return to input.',
     mobileBottom: 'Bottom',
-    mobileEscapeToInput: 'Esc · Input',
-    mobileEscapeToInputHint: 'Return to the bottom with Esc and switch to input mode',
     mobileBottomError: 'Could not scroll to the bottom. Check the connection and try again.',
     pageUp: 'Page up',
     pageDown: 'Page down',
