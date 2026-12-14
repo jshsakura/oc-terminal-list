@@ -230,6 +230,8 @@ async def lifespan(_app: FastAPI):
     remote_outbox_drainer.start()
     # 호스트가 꺼져 있어 탭을 닫을 때 못 지운 원격 세션을 돌아오면 지운다.
     pending_kill_retrier.start()
+    # pane 칸막이가 무언가를 멈추면 그 탭에 알린다(pane_guard).
+    pane_guard_watcher.start()
     login_alert.start()
     try:
         yield
@@ -238,6 +240,7 @@ async def lifespan(_app: FastAPI):
         await agent_status_watcher.stop()
         await remote_outbox_drainer.stop()
         await pending_kill_retrier.stop()
+        await pane_guard_watcher.stop()
         await login_alert.stop()
         ssh_pool.stop_janitor()
         try:
@@ -358,6 +361,7 @@ from tickets import (  # noqa: E402
 from agent_status_service import agent_status_watcher
 from remote_outbox_service import remote_outbox_drainer  # noqa: E402
 from pending_remote_kills import pending_kill_retrier  # noqa: E402
+from pane_guard_watch import pane_guard_watcher  # noqa: E402
 from login_alert_service import login_alert  # noqa: E402
 
 

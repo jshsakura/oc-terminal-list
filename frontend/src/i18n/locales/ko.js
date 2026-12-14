@@ -954,6 +954,8 @@ export const ko = {
     itlLoadError: '상태 조회 실패',
     itlHint: '앱이 만드는 원격 터미널에 자격이 자동 주입됩니다. 설치되는 것은 비밀 없는 CLI 스크립트 하나뿐.',
     localSessionKillFailed: '세션을 종료하지 못했습니다: {name}. 홈의 “이어할 수 있는 세션”에서 정리할 수 있습니다',
+    paneMemoryLimitHit: '{where} 의 메모리가 상한 {limit} 을 넘어 그 안의 가장 큰 프로세스를 멈췄습니다. 서버와 다른 탭은 그대로입니다. 같은 명령을 그대로 다시 돌리면 또 멈춥니다',
+    paneMemoryLimitSomePane: '한 터미널',
     sessionKillDeferred: '호스트에 연결할 수 없어 원격 세션 {name} 은 호스트가 돌아오면 종료합니다',
     sessionKillFailed: '원격 세션을 종료하지 못했습니다: {name} — 홈의 “이어할 수 있는 세션”에서 정리할 수 있습니다',
     hostsUnreachable: '{names} 은(는) 확인하지 못했습니다 — 눌러서 다시 시도',

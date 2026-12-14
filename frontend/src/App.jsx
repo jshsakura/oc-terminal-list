@@ -16,6 +16,7 @@ import useHosts from './hooks/useHosts';
 import useSshKeys from './hooks/useSshKeys';
 import useViewport from './hooks/useViewport';
 import killRemoteSession, { killLocalSession, KILL_DEFERRED } from './utils/killRemoteSession';
+import { paneMemoryNotice } from './utils/paneMemoryNotice';
 import useTerminalSearch from './hooks/useTerminalSearch';
 import useFilePicker from './hooks/useFilePicker';
 import useEditorResize from './hooks/useEditorResize';
@@ -1080,6 +1081,15 @@ function App() {
     window.addEventListener('iterm:ui-action', onAction);
     return () => window.removeEventListener('iterm:ui-action', onAction);
   }, [runTerminatorAction]);
+  useEffect(() => {
+    const onLimit = (e) => setNotification({
+      isOpen: true,
+      type: 'error',
+      message: paneMemoryNotice(tabsRef.current, e.detail, t),
+    });
+    window.addEventListener('iterm:pane-memory-limit', onLimit);
+    return () => window.removeEventListener('iterm:pane-memory-limit', onLimit);
+  }, [t]);
   const handleDropTabToPane = useEvent((sourceTabId, targetTabId, targetPaneId, dir) => dropTabToSplitPane(sourceTabId, targetTabId, targetPaneId, dir));
   const handleDuplicateTab = useEvent((tabId) => {
     const source = tabs.find((tab) => tab.id === tabId);

@@ -457,6 +457,11 @@ export default function useWorkspaceTabs({ isAuthenticated }) {
                 window.dispatchEvent(new CustomEvent('iterm:ui-action', { detail: { action: payload.action } }));
                 return;
               }
+              if (payload.type === 'paneMemoryLimit') {
+                // 서버의 pane 칸막이가 폭주한 프로세스를 멈췄다. App 이 탭 주소를 붙여 알린다.
+                window.dispatchEvent(new CustomEvent('iterm:pane-memory-limit', { detail: payload }));
+                return;
+              }
               if (payload.type === 'remoteCwd') {
                 applyRemoteCwdChanges(payload.hostId, payload.cwds);
                 return;
