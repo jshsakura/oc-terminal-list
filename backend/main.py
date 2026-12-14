@@ -228,6 +228,8 @@ async def lifespan(_app: FastAPI):
     # 원격 팬이 **보내는** 쪽. 로컬은 위 폴링이 공짜로 걷지만 원격 tmux 는 남의 기계라
     # 같은 공짜가 없다 — 이게 없으면 8.2 → 8.1 회신이 영영 안 온다(remote_outbox 참고).
     remote_outbox_drainer.start()
+    # 호스트가 꺼져 있어 탭을 닫을 때 못 지운 원격 세션을 돌아오면 지운다.
+    pending_kill_retrier.start()
     login_alert.start()
     try:
         yield
@@ -235,6 +237,7 @@ async def lifespan(_app: FastAPI):
         logger.info("=== Terminal List 종료 ===")
         await agent_status_watcher.stop()
         await remote_outbox_drainer.stop()
+        await pending_kill_retrier.stop()
         await login_alert.stop()
         ssh_pool.stop_janitor()
         try:
@@ -354,6 +357,7 @@ from tickets import (  # noqa: E402
 # 에이전트 상태 워처 배선 — agent_status_service.py
 from agent_status_service import agent_status_watcher
 from remote_outbox_service import remote_outbox_drainer  # noqa: E402
+from pending_remote_kills import pending_kill_retrier  # noqa: E402
 from login_alert_service import login_alert  # noqa: E402
 
 

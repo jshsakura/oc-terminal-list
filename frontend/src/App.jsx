@@ -15,7 +15,7 @@ import useAuth from './hooks/useAuth';
 import useHosts from './hooks/useHosts';
 import useSshKeys from './hooks/useSshKeys';
 import useViewport from './hooks/useViewport';
-import killRemoteSession, { killLocalSession } from './utils/killRemoteSession';
+import killRemoteSession, { killLocalSession, KILL_DEFERRED } from './utils/killRemoteSession';
 import useTerminalSearch from './hooks/useTerminalSearch';
 import useFilePicker from './hooks/useFilePicker';
 import useEditorResize from './hooks/useEditorResize';
@@ -218,6 +218,17 @@ function App() {
   const killRemoteTmuxSession = useCallback((hostId, sessionName) => {
     if (!hostId || !sessionName) return;
     killRemoteSession(hostId, sessionName).then((ok) => {
+      if (ok === KILL_DEFERRED) {
+        // 탭은 이미 닫혔다. 꺼진 호스트의 세션은 서버가 기억해 두었다가 호스트가 돌아오면 지운다.
+        setNotification({
+          isOpen: true,
+          type: 'info',
+          message: (t('sessionKillDeferred')
+            || '호스트에 연결할 수 없어 원격 세션 {name} 은 호스트가 돌아오면 종료합니다')
+            .replace('{name}', sessionName),
+        });
+        return;
+      }
       if (ok) return;
       setNotification({
         isOpen: true,

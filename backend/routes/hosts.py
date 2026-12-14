@@ -143,6 +143,62 @@ async def _run_ssh_command(conn, command: str) -> str:
     ))
 
 
+async def kill_session_on_host(
+    host: dict, username: str, target_session: str, *, force: bool = False, allow_attached: bool = False,
+) -> None:
+    """호스트에서 tmux 세션 하나(또는 force 면 서버 전체)를 지운다.
+
+    연결 자체가 안 되면 `HostConnectError` 가 그대로 올라간다. 호출부가 그것을
+    "나중에 다시" 로 다룬다(라우트는 대기열에 넣고, 대기열은 다음 차례에 다시 본다).
+    """
+    from host_manager import CONN_CLOSE_TIMEOUT_SEC, open_connection
+    key_record = None
+    if host.get("auth_method") == "key" and host.get("key_id"):
+        key_record = await storage.get_ssh_key(host["key_id"], username)
+    secrets = resolve_host_secrets(host, key_record)
+    cmd = "tmux kill-server 2>/dev/null; true" if force else host_tmux.kill_tmux_cmd(target_session, shell=True)
+
+    # tailscale auth 면 일반 ssh open_connection 안 됨 → tailscale ssh exec
+    if host.get("auth_method") == "tailscale":
+        target = f"{host.get('ssh_user') or 'root'}@{host['hostname']}"
+
+        async def _run_tailscale(one: str) -> str:
+            proc = await asyncio.create_subprocess_exec(
+                "tailscale", "ssh", target, one,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=10)
+            return stdout.decode("utf-8", errors="replace")
+
+        if not force and not allow_attached:
+            await host_tmux.assert_not_attached(
+                lambda: _run_tailscale(host_tmux.LIST_SSH_CMD), target_session)
+        await _run_tailscale(cmd)
+        return
+
+    conn = await open_connection(
+        host,
+        private_key=secrets["private_key"],
+        passphrase=secrets["passphrase"],
+        password=secrets["password"],
+    )
+    try:
+        # 목록과 kill 은 **같은 연결**에서 — 확인하려고 연결을 하나 더 열면
+        # 이 엔드포인트가 느려진 원인(핸드셰이크)을 그대로 두 배로 만든다.
+        if not force and not allow_attached:
+            await host_tmux.assert_not_attached(
+                lambda: _run_ssh_command(conn, host_tmux.LIST_SSH_CMD),
+                target_session)
+        await _run_ssh_command(conn, cmd)
+    finally:
+        conn.close()
+        try:
+            await asyncio.wait_for(conn.wait_closed(), timeout=CONN_CLOSE_TIMEOUT_SEC)
+        except TimeoutError:
+            pass
+
+
 @router.post("/api/hosts/{host_id}/kill-tmux")
 async def kill_host_tmux(
     host_id: str,
@@ -184,7 +240,7 @@ async def kill_host_tmux(
     이건 폴링이 아니라 사람이 누른 한 번이지만, 이미 열려 있는 소켓을 두고 새로
     연결할 이유는 없다.
     """
-    from host_manager import CONN_CLOSE_TIMEOUT_SEC, DEFAULT_REMOTE_TMUX_SESSION, open_connection
+    from host_manager import DEFAULT_REMOTE_TMUX_SESSION, HostConnectError
     host = await storage.get_host(host_id, username)
     if not host:
         raise HTTPException(status_code=404, detail="호스트를 찾을 수 없습니다")
@@ -193,57 +249,28 @@ async def kill_host_tmux(
     if mux.from_host_row(host) != mux.TMUX and not force:
         return {"id": host_id, "status": "skipped", "reason": "tmux not used"}
 
-    key_record = None
-    if host.get("auth_method") == "key" and host.get("key_id"):
-        key_record = await storage.get_ssh_key(host["key_id"], username)
-    secrets = resolve_host_secrets(host, key_record)
     target_session = (session or "").strip() or host.get("remote_tmux_session") or DEFAULT_REMOTE_TMUX_SESSION
-
-    cmd = "tmux kill-server 2>/dev/null; true" if force else host_tmux.kill_tmux_cmd(target_session, shell=True)
     try:
-        # tailscale auth 면 일반 ssh open_connection 안 됨 → tailscale ssh exec
-        if host.get("auth_method") == "tailscale":
-            target = f"{host.get('ssh_user') or 'root'}@{host['hostname']}"
-
-            async def _run_tailscale(one: str) -> str:
-                proc = await asyncio.create_subprocess_exec(
-                    "tailscale", "ssh", target, one,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                )
-                stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=10)
-                return stdout.decode("utf-8", errors="replace")
-
-            if not force and not allow_attached:
-                await host_tmux.assert_not_attached(
-                    lambda: _run_tailscale(host_tmux.LIST_SSH_CMD), target_session)
-            await _run_tailscale(cmd)
-        else:
-            conn = await open_connection(
-                host,
-                private_key=secrets["private_key"],
-                passphrase=secrets["passphrase"],
-                password=secrets["password"],
-            )
-            try:
-                # 목록과 kill 은 **같은 연결**에서 — 확인하려고 연결을 하나 더 열면
-                # 이 엔드포인트가 느려진 원인(핸드셰이크)을 그대로 두 배로 만든다.
-                if not force and not allow_attached:
-                    await host_tmux.assert_not_attached(
-                        lambda: _run_ssh_command(conn, host_tmux.LIST_SSH_CMD),
-                        target_session)
-                await _run_ssh_command(conn, cmd)
-            finally:
-                conn.close()
-                try:
-                    await asyncio.wait_for(conn.wait_closed(), timeout=CONN_CLOSE_TIMEOUT_SEC)
-                except TimeoutError:
-                    pass
+        await kill_session_on_host(
+            host, username, target_session, force=force, allow_attached=allow_attached)
     except host_tmux.SessionInUseError:
         raise HTTPException(status_code=409, detail=SESSION_IN_USE_DETAIL) from None
+    except HostConnectError as e:
+        if force or recreate:
+            logger.error("kill-tmux failed (%s, force=%s, session=%s): %s", host_id, force, target_session, e)
+            raise HTTPException(status_code=500, detail="tmux 세션 종료에 실패했습니다.") from e
+        # ⚠️ **호스트가 꺼져 있어도 탭은 닫혀야 한다.** 닫기는 사용자의 뜻이고, 못 지운 세션은
+        # 호스트가 돌아오면 `pending_remote_kills` 가 지운다. 예전엔 여기서 500 을 돌려줘
+        # 클라이언트가 15초씩 네 번 다시 묻고 끝내 오류를 띄웠고, 세션은 고아로 남았다.
+        await storage.queue_pending_kill(username, host_id, target_session)
+        logger.info("kill-tmux deferred (%s, session=%s): %s", host_id, target_session, e)
+        return {"id": host_id, "session": target_session, "status": "deferred"}
     except Exception as e:
         logger.error("kill-tmux failed (%s, force=%s, session=%s): %s", host_id, force, target_session, e)
         raise HTTPException(status_code=500, detail="tmux 세션 종료에 실패했습니다.") from e
+    if not force:
+        # 같은 세션이 대기열에 있었다면 이제 지웠으니 치운다.
+        await storage.drop_pending_kill(host_id, target_session)
     if not force and not recreate:
         # ⚠️ **지우면 지워져야 한다.** 브리지는 세션이 사라진 것을 보면 `create=1` 로 다시
         # 만든다(호스트 재부팅 복구용). 사용자가 직접 지운 경우엔 그게 정반대로 작동해

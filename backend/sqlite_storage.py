@@ -36,6 +36,7 @@ from db import command_history
 from db import passkeys
 from db import snippets
 from db import tools
+from db import pending_kills
 
 
 class SQLiteStorage(
@@ -54,6 +55,7 @@ class SQLiteStorage(
     passkeys.PasskeyMixin,
     snippets.SnippetMixin,
     tools.ToolMixin,
+    pending_kills.PendingKillMixin,
 ):
     """SQLite 기반 저장소 (admin / sessions / system_config).
 

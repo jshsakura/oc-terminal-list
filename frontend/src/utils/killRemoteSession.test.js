@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { killRemoteSession, killLocalSession } from './killRemoteSession';
+import { killRemoteSession, killLocalSession, KILL_DEFERRED } from './killRemoteSession';
 
 /* ⚠️ 실측 사고. 탭 닫기의 kill 이 `.catch(() => {})` 였다 — 백엔드가 재시작 중이거나
    연결이 막혀 있으면 **닫은 탭의 세션이 조용히 살아남았고**, 그건 다음에 홈의 "이어할 수
@@ -47,6 +47,15 @@ describe('killRemoteSession', () => {
   it('404 는 성공이다 — 호스트가 없으면 지울 것도 없다', async () => {
     vi.stubGlobal('fetch', vi.fn(() => Promise.resolve({ ok: false, status: 404 })));
     expect(await run(killRemoteSession('h1', 's1'))).toBe(true);
+  });
+
+  it('호스트가 꺼져 있어 서버가 미뤄 두면 다시 묻지 않고 미뤘다고 알린다', async () => {
+    const f = vi.fn(() => Promise.resolve({
+      ok: true, status: 200, json: () => Promise.resolve({ status: 'deferred' }),
+    }));
+    vi.stubGlobal('fetch', f);
+    expect(await run(killRemoteSession('h1', 's1'))).toBe(KILL_DEFERRED);
+    expect(f).toHaveBeenCalledTimes(1);
   });
 
   it('5xx 는 다시 시도한다 — 백엔드가 재시작 중인 창이다', async () => {
