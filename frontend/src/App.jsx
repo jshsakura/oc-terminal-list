@@ -358,7 +358,9 @@ function App() {
 
   const closePane = useCallback((tabId, paneId, opts = {}) => {
     if (!canTerminateSessionsRef.current) { workspaceConflictModalRef.current(); return; }
-    const { skipConfirm = false, expectedIdentity = null } = opts;
+    const { skipConfirm = false } = opts;
+    // 신원은 closePlanIdentity 가 만든 문자열뿐이다. 다른 값(클릭 이벤트 등)은 없는 것으로 본다.
+    const expectedIdentity = typeof opts.expectedIdentity === 'string' ? opts.expectedIdentity : null;
     const tab = tabs.find((tt) => tt.id === tabId);
     const pane = tab?.panes?.find((p) => p.id === paneId);
     if (!tab || !pane) return;
