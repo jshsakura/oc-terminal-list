@@ -162,7 +162,9 @@ describe('Terminal 사용자 액션', () => {
       await reachEndedCard();
 
       fireEvent.click(screen.getByText('Close'));
-      expect(onClosePane).toHaveBeenCalled();
+      // 클릭 이벤트를 넘기면 부모가 그것을 pane 신원으로 읽어 분할 pane 이 안 닫힌다.
+      expect(onClosePane).toHaveBeenCalledTimes(1);
+      expect(onClosePane).toHaveBeenCalledWith();
     });
 
     it('onClosePane 이 없으면 "닫기" 를 아예 안 보여준다', async () => {

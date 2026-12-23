@@ -298,6 +298,18 @@ class SchemaMixin:
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_cmdhist_user_term_ts ON command_history(username, terminal_key, updated_at DESC)")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_cmdhist_updated ON command_history(updated_at)")
 
+        # 호스트가 꺼져 있어 탭을 닫을 때 못 지운 원격 세션. 호스트가 돌아오면 지운다
+        # (pending_remote_kills.py). 같은 세션을 두 번 적지 않게 (host_id, session) 이 키다.
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS pending_remote_kills (
+                username TEXT NOT NULL,
+                host_id TEXT NOT NULL,
+                session TEXT NOT NULL,
+                queued_at INTEGER NOT NULL,
+                PRIMARY KEY (host_id, session)
+            )
+        """)
+
         # 패스키 (WebAuthn) 자격증명 — 한 username 에 여러 디바이스 가능.
         # credential_id 는 unique (WebAuthn 표준). public_key 는 cbor 인코딩된 COSE key.
         # sign_count 는 재생 공격 방어용. transports 는 CSV (예: "internal,hybrid").

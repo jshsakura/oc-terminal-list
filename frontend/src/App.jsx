@@ -15,7 +15,8 @@ import useAuth from './hooks/useAuth';
 import useHosts from './hooks/useHosts';
 import useSshKeys from './hooks/useSshKeys';
 import useViewport from './hooks/useViewport';
-import killRemoteSession, { killLocalSession } from './utils/killRemoteSession';
+import killRemoteSession, { killLocalSession, KILL_DEFERRED } from './utils/killRemoteSession';
+import { paneMemoryNotice } from './utils/paneMemoryNotice';
 import useTerminalSearch from './hooks/useTerminalSearch';
 import useFilePicker from './hooks/useFilePicker';
 import useEditorResize from './hooks/useEditorResize';
@@ -77,6 +78,7 @@ import useEvent from './hooks/useEvent';
 import { typeIntoPane } from './utils/paneTyping';
 
 import Spotlight from './components/terminator/Spotlight';
+import FileEditorDock, { EDITOR_MIN_HEIGHT_PX } from './components/FileEditorDock';
 const Terminal        = lazy(() => import('./components/Terminal'));
 const FileEditor      = lazy(() => import('./components/FileEditor'));
 const InitialSetup    = lazy(() => import('./components/InitialSetup'));
@@ -218,6 +220,17 @@ function App() {
   const killRemoteTmuxSession = useCallback((hostId, sessionName) => {
     if (!hostId || !sessionName) return;
     killRemoteSession(hostId, sessionName).then((ok) => {
+      if (ok === KILL_DEFERRED) {
+        // 탭은 이미 닫혔다. 꺼진 호스트의 세션은 서버가 기억해 두었다가 호스트가 돌아오면 지운다.
+        setNotification({
+          isOpen: true,
+          type: 'info',
+          message: (t('sessionKillDeferred')
+            || '호스트에 연결할 수 없어 원격 세션 {name} 은 호스트가 돌아오면 종료합니다')
+            .replace('{name}', sessionName),
+        });
+        return;
+      }
       if (ok) return;
       setNotification({
         isOpen: true,
@@ -358,7 +371,9 @@ function App() {
 
   const closePane = useCallback((tabId, paneId, opts = {}) => {
     if (!canTerminateSessionsRef.current) { workspaceConflictModalRef.current(); return; }
-    const { skipConfirm = false, expectedIdentity = null } = opts;
+    const { skipConfirm = false } = opts;
+    // 신원은 closePlanIdentity 가 만든 문자열뿐이다. 다른 값(클릭 이벤트 등)은 없는 것으로 본다.
+    const expectedIdentity = typeof opts.expectedIdentity === 'string' ? opts.expectedIdentity : null;
     const tab = tabs.find((tt) => tt.id === tabId);
     const pane = tab?.panes?.find((p) => p.id === paneId);
     if (!tab || !pane) return;
@@ -1067,6 +1082,15 @@ function App() {
     window.addEventListener('iterm:ui-action', onAction);
     return () => window.removeEventListener('iterm:ui-action', onAction);
   }, [runTerminatorAction]);
+  useEffect(() => {
+    const onLimit = (e) => setNotification({
+      isOpen: true,
+      type: 'error',
+      message: paneMemoryNotice(tabsRef.current, e.detail, t),
+    });
+    window.addEventListener('iterm:pane-memory-limit', onLimit);
+    return () => window.removeEventListener('iterm:pane-memory-limit', onLimit);
+  }, [t]);
   const handleDropTabToPane = useEvent((sourceTabId, targetTabId, targetPaneId, dir) => dropTabToSplitPane(sourceTabId, targetTabId, targetPaneId, dir));
   const handleDuplicateTab = useEvent((tabId) => {
     const source = tabs.find((tab) => tab.id === tabId);
@@ -1549,6 +1573,26 @@ function App() {
             </div>
           ))}
 
+          {/* 파일 편집기는 탭 바깥에 하나만 둔다. 탭 안에 두면 새 터미널을 열 때 언마운트되어
+              재생 중인 음악·영상이 끊긴다(FileEditorDock 주석 참고). */}
+          {activeFile && (
+            <FileEditorDock isShown={!activeDocument && activeTabId !== null} height={editorHeight}>
+              <LazyErrorBoundary><Suspense fallback={null}>
+                <FileEditor
+                  activeFile={activeFile}
+                  openFiles={openFiles}
+                  onFileSelect={handleFileOpen}
+                  onClose={handleFileClose}
+                  onCloseAll={handleFileCloseAll}
+                  theme={currentTheme}
+                  language={settings.language}
+                  onResizeStart={onEditorResizeStart}
+                  isVisible={!activeDocument && activeTabId !== null}
+                />
+              </Suspense></LazyErrorBoundary>
+            </FileEditorDock>
+          )}
+
           {/* 각 탭의 PaneGrid — 항상 마운트, 활성만 visible. WS 는 Terminal 안에서 lazy. */}
           {tabs.map((tab) => {
             const isThisActive = !activeDocument && tab.id === activeTabId;
@@ -1582,20 +1626,8 @@ function App() {
                 aria-hidden={!isThisActive}
               >
                 {isThisActive && activeFile && (
-                  <div style={{ height: `${editorHeight}px`, flexShrink: 0, position: 'relative', minHeight: '150px', zIndex: 10 }}>
-                    <LazyErrorBoundary><Suspense fallback={null}>
-                      <FileEditor
-                        activeFile={activeFile}
-                        openFiles={openFiles}
-                        onFileSelect={handleFileOpen}
-                        onClose={handleFileClose}
-                        onCloseAll={handleFileCloseAll}
-                        theme={currentTheme}
-                        language={settings.language}
-                        onResizeStart={onEditorResizeStart}
-                      />
-                    </Suspense></LazyErrorBoundary>
-                  </div>
+                  /* 자리만 잡는다. 편집기 자체는 위의 FileEditorDock 이 그린다. */
+                  <div aria-hidden style={{ height: `${editorHeight}px`, flexShrink: 0, minHeight: `${EDITOR_MIN_HEIGHT_PX}px` }} />
                 )}
                 <div style={{ flex: 1, position: 'relative', overflow: 'hidden', minHeight: '150px' }}>
                   <PaneErrorBoundary>

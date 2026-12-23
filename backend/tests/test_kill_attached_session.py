@@ -169,7 +169,8 @@ def test_a_stale_list_cannot_kill_a_session_you_are_using():
     import inspect
 
     from routes import hosts as route
-    body = inspect.getsource(route.kill_host_tmux)
+    # 실제 종료는 kill_session_on_host 가 한다(꺼진 호스트의 대기열도 같은 길을 지난다).
+    body = inspect.getsource(route.kill_session_on_host)
     assert "assert_not_attached" in body, "죽이기 직전 재판정이 사라졌다"
     # 그리고 그 재판정은 캐시가 아니라 **그 순간의 tmux 목록**을 본다.
     assert "LIST_SSH_CMD" in body

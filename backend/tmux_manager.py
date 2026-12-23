@@ -18,6 +18,8 @@ import time
 from collections import deque
 from dataclasses import dataclass
 
+import pane_guard
+
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +105,28 @@ class TmuxManager:
             raise TmuxError(f"tmux {' '.join(args)} failed (rc={rc}): {err or out}")
         return rc, out, err
 
+    async def _landed_in_guard(self, session_id: str) -> bool:
+        """감싼 pane 이 칸막이 안에 자리 잡았나. 죽었으면 False.
+
+        systemd-run 은 scope 를 만든 뒤 같은 PID 로 셸을 exec 한다. 그래서 pane 의 PID 가
+        scope cgroup 에 보이면 성공이다. 실패하면 그 PID 가 곧 사라지는데, tmux 가 그걸
+        알아채기 전에 has-session 만 보면 성공으로 착각한다.
+        """
+        deadline = time.monotonic() + pane_guard.CONFIRM_TIMEOUT_SEC
+        while time.monotonic() < deadline:
+            rc, out, _ = await self._run(
+                "display-message", "-p", "-t", f"={session_id}:", "#{pane_pid}", check=False)
+            pid = out.strip()
+            if rc != 0 or not pid.isdigit():
+                return False
+            if pane_guard.pid_is_guarded(int(pid)):
+                return True
+            if not os.path.exists(f"/proc/{pid}"):
+                return False
+            await asyncio.sleep(0.05)
+        # 시간 안에 못 봤다. 살아 있으면 그대로 쓴다(칸막이 없이 열린 것과 같다).
+        return await self.session_exists(session_id)
+
     async def server_alive(self) -> bool:
         """tmux 서버 응답 여부"""
         rc, _, _ = await self._run("list-sessions", check=False)
@@ -180,13 +204,23 @@ class TmuxManager:
         for key, value in (env or {}).items():
             args += ["-e", f"{key}={value}"]
 
+        # pane 마다 메모리 칸막이(pane_guard). 폭주하면 이 pane 의 범인만 멈춘다.
         # 셸을 명시하면 첫 윈도우의 명령으로 사용. 미지정 시 사용자 기본 셸.
-        if shell:
-            args.append(shell)
+        guarded = pane_guard.wrap(session_id, shell)
+        plain_args = [*args, shell] if shell else list(args)
 
         # ⚠️  new-session은 tmux 서버를 daemonize 하므로 stdout/stderr를 잡으면 hang.
         # capture=False 로 DEVNULL 리다이렉트하고, has-session으로 사후 확인.
-        await self._run(*args, capture=False)
+        if guarded:
+            await self._run(*args, *guarded, capture=False)
+            if not await self._landed_in_guard(session_id):
+                # ⚠️ 칸막이를 못 씌웠다고 터미널이 안 열리면 안 된다. 감싸지 않고 다시 연다.
+                logger.warning("pane 칸막이 없이 다시 엽니다: %s", session_id)
+                # 죽어 가는 세션이 이름을 쥐고 있으면 다시 열기가 "duplicate session" 으로 막힌다.
+                await self._run("kill-session", "-t", f"={session_id}", check=False)
+                await self._run(*plain_args, capture=False)
+        else:
+            await self._run(*plain_args, capture=False)
         if not await self.session_exists(session_id):
             raise TmuxError(
                 f"new-session 직후 세션이 보이지 않음: {session_id} "

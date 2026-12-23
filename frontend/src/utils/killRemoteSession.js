@@ -17,18 +17,29 @@ import { authHeaders } from './auth';
  *   - 서버가 **답을 한** 거절(4xx) → 안 붙잡는다. 다시 보내도 같은 답이라 시간만 버린다.
  *   - 404 는 성공으로 친다 — 호스트가 없으면 지울 것도 없다.
  *
- * @returns {Promise<boolean>} 죽은 것이 확인됐나. 실패하면 호출부가 사용자에게 말한다.
+ * @returns {Promise<boolean|'deferred'>} 죽은 것이 확인됐나. 실패하면 호출부가 사용자에게 말한다.
+ *   호스트가 꺼져 있으면 서버가 종료를 미뤄 두고 `KILL_DEFERRED` 를 돌려준다. 그건 실패가 아니다.
  */
 const RETRY_DELAYS_MS = [0, 2000, 5000, 12000];
 
 const sleep = (ms) => new Promise((done) => { setTimeout(done, ms); });
+
+/** 호스트가 꺼져 있어 서버가 종료를 미뤄 두었다. 호스트가 돌아오면 서버가 지운다. */
+export const KILL_DEFERRED = 'deferred';
+
+const readStatus = async (res) => {
+  if (typeof res.json !== 'function') return null;
+  const body = await res.json().catch(() => null);
+  return body?.status ?? null;
+};
 
 const killWithRetry = async (url, method) => {
   for (const delay of RETRY_DELAYS_MS) {
     if (delay) await sleep(delay);
     try {
       const res = await apiFetch(url, { method, headers: authHeaders() });
-      if (res.ok || res.status === 404) return true;
+      if (res.ok) return (await readStatus(res)) === KILL_DEFERRED ? KILL_DEFERRED : true;
+      if (res.status === 404) return true;
       if (res.status >= 400 && res.status < 500) return false;   // 서버가 답했다
     } catch {
       /* 못 닿았다 — 다음 차례에 다시. */

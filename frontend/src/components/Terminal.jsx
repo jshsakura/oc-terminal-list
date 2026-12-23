@@ -312,6 +312,10 @@ const TerminalComponent = forwardRef(({ sessionId, hostId, isMobile = false, tmu
     }, AUTO_CLOSE_MS);
   }, [onClosePane]);
 
+  // 상태 카드의 "닫기" 단추용이다. 클릭 이벤트를 그대로 넘기면 부모(Pane → closePane)가 그것을
+  // pane 신원으로 읽어 신원이 안 맞는다며 아무것도 안 한다. 분할 pane 이 안 닫히던 원인이다.
+  const dismissPane = useMemo(() => (onClosePane ? () => onClosePane() : null), [onClosePane]);
+
   const cancelAutoClose = useCallback(() => {
     if (autoCloseTimerRef.current) {
       clearTimeout(autoCloseTimerRef.current);
@@ -2285,7 +2289,7 @@ const TerminalComponent = forwardRef(({ sessionId, hostId, isMobile = false, tmu
           detail={hostFailure.detail}
           retrySeconds={hostFailure.retrySeconds}
           reconnecting={reconnecting}
-          onClosePane={onClosePane}
+          onClosePane={dismissPane}
           onRetry={handleRetryConnect}
         />
       )}
@@ -2296,7 +2300,7 @@ const TerminalComponent = forwardRef(({ sessionId, hostId, isMobile = false, tmu
           t={t}
           isOffline={isOffline}
           reconnecting={reconnecting}
-          onClosePane={onClosePane}
+          onClosePane={dismissPane}
           onRetry={handleRetryConnect}
         />
       )}
@@ -2513,7 +2517,7 @@ const TerminalComponent = forwardRef(({ sessionId, hostId, isMobile = false, tmu
           t={t}
           notice={endedNotice}
           reconnecting={reconnecting}
-          onClosePane={onClosePane}
+          onClosePane={dismissPane}
           onReconnect={handleReconnectExisting}
           onRestart={handleRestartShell}
         />
