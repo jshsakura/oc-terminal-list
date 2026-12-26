@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { X, KeyRound, Plus, Trash2, Pencil } from 'lucide-react';
+import { X, KeyRound, Plus, Trash2, Pencil, Download } from 'lucide-react';
 import Button from './common/Button';
 import { tokens } from '../styles/tokens';
 
@@ -12,10 +12,12 @@ const { color, font, fontSize, fontWeight, radius, space, shadow, motion } = tok
  *
  * 보안 메모:
  * private_key 는 입력 시점에서 한 번 백엔드 vault 로 암호화 후 저장.
- * UI 에는 평문으로 다시 보여주지 않는다 (write-once).
+ * UI 에는 평문으로 다시 보여주지 않는다. 되받는 길은 목록의 다운로드 버튼(파일)뿐이다.
  */
-const SshKeyManager = ({ isOpen, keys, onAdd, onUpdate, onDelete, onClose, initialEditKey = null, t }) => {
-  const [mode, setMode] = useState('list'); // 'list' | 'add' | 'edit'
+const SshKeyManager = ({ isOpen, keys, onAdd, onUpdate, onDelete, onDownload, onClose, initialEditKey = null, t }) => {
+  const [mode, setMode] = useState('list'); // 'list' | 'add' | 'edit' | 'download'
+  const [downloadTarget, setDownloadTarget] = useState(null);
+  const [confirm, setConfirm] = useState({ password: '', otpCode: '' });
   const [editingId, setEditingId] = useState(null);
   const [draft, setDraft] = useState({ name: '', privateKey: '', passphrase: '', publicKey: '' });
   const [clearPassphrase, setClearPassphrase] = useState(false);
@@ -38,6 +40,8 @@ const SshKeyManager = ({ isOpen, keys, onAdd, onUpdate, onDelete, onClose, initi
     setDraft({ name: '', privateKey: '', passphrase: '', publicKey: '' });
     setClearPassphrase(false);
     setEditingId(null);
+    setDownloadTarget(null);
+    setConfirm({ password: '', otpCode: '' });
     setError('');
     setMode('list');
   };
@@ -49,6 +53,27 @@ const SshKeyManager = ({ isOpen, keys, onAdd, onUpdate, onDelete, onClose, initi
     setEditingId(k.id);
     setError('');
     setMode('edit');
+  };
+
+  const startDownload = (k) => {
+    setDownloadTarget(k);
+    setConfirm({ password: '', otpCode: '' });
+    setError('');
+    setMode('download');
+  };
+
+  const submitDownload = async () => {
+    setError('');
+    if (!confirm.password) return setError(t('errorPasswordRequired') || 'Password required');
+    setBusy(true);
+    try {
+      await onDownload(downloadTarget.id, { password: confirm.password, otpCode: confirm.otpCode.trim() });
+      reset();
+    } catch (err) {
+      setError(err.message || t('downloadFailed') || 'Download failed');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const submit = async () => {
@@ -81,7 +106,8 @@ const SshKeyManager = ({ isOpen, keys, onAdd, onUpdate, onDelete, onClose, initi
       <div style={styles.modal}>
         <header style={styles.header}>
           <div style={styles.title}>
-            {mode === 'edit' ? (t('editKey') || 'Edit SSH key')
+            {mode === 'download' ? (t('downloadKey') || 'Download private key')
+              : mode === 'edit' ? (t('editKey') || 'Edit SSH key')
               : mode === 'add' ? (t('addKey') || 'Add SSH key')
               : (t('sshKeys') || 'SSH Keys')}
           </div>
@@ -109,6 +135,18 @@ const SshKeyManager = ({ isOpen, keys, onAdd, onUpdate, onDelete, onClose, initi
                           {k.public_key ? k.public_key.substring(0, 60) + '…' : (t('noPublicKey') || 'private only')}
                         </div>
                       </div>
+                      {onDownload && (
+                        <button
+                          onClick={() => startDownload(k)}
+                          title={t('downloadKey') || 'Download private key'}
+                          aria-label={t('downloadKey') || 'Download private key'}
+                          style={styles.rowActionBtn}
+                          onMouseEnter={(e) => { e.currentTarget.style.background = color.surface1; e.currentTarget.style.color = color.text; }}
+                          onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; e.currentTarget.style.color = color.muted; }}
+                        >
+                          <Download size={12} strokeWidth={2} />
+                        </button>
+                      )}
                       <button
                         onClick={() => startEdit(k)}
                         title={t('edit') || 'Edit'}
@@ -137,6 +175,39 @@ const SshKeyManager = ({ isOpen, keys, onAdd, onUpdate, onDelete, onClose, initi
                 </Button>
               </div>
             </>
+          )}
+
+          {mode === 'download' && downloadTarget && (
+            <div style={styles.form}>
+              <div style={styles.note}>
+                {(t('downloadKeyNote') || 'Confirm it is you before the private key of {name} is downloaded.').replace('{name}', downloadTarget.name)}
+              </div>
+              <Field label={t('password') || 'Password'}>
+                <Input
+                  type="password"
+                  value={confirm.password}
+                  onChange={(v) => setConfirm({ ...confirm, password: v })}
+                  autoFocus
+                />
+              </Field>
+              <Field
+                label={t('otpCodeLabel') || 'Authentication code'}
+                hint={t('downloadKeyOtpHint') || 'Only if two-step verification is turned on.'}
+              >
+                <Input
+                  value={confirm.otpCode}
+                  onChange={(v) => setConfirm({ ...confirm, otpCode: v })}
+                  placeholder="123456"
+                />
+              </Field>
+              {error && <div style={styles.error}>{error}</div>}
+              <div style={{ display: 'flex', gap: space['1.5'], justifyContent: 'flex-end' }}>
+                <Button variant="secondary" onClick={reset} disabled={busy}>{t('cancel')}</Button>
+                <Button variant="primary" icon={Download} onClick={submitDownload} disabled={busy}>
+                  {t('download') || 'Download'}
+                </Button>
+              </div>
+            </div>
           )}
 
           {(mode === 'add' || mode === 'edit') && (

@@ -117,7 +117,7 @@ function App() {
   // 활성 pane 의 themeOverride 가 잡히면 아래쪽 effect 가 덮어씀.
   useEffect(() => { applyThemeVars(currentTheme); }, [currentTheme]);
   const { hosts, loading: hostsLoading, refresh: refreshHosts, createHost, updateHost, deleteHost } = useHosts(isAuthenticated);
-  const { keys: sshKeys, createKey, updateKey, deleteKey } = useSshKeys(isAuthenticated);
+  const { keys: sshKeys, createKey, updateKey, deleteKey, downloadKey } = useSshKeys(isAuthenticated);
 
   // ── tabs ──────────────────────────────────────────────────────────────────
   // 탭 상태 + 영속(localStorage·서버 저장/복원/SSE)은 useWorkspaceTabs 가 단일 소유.
@@ -1895,7 +1895,7 @@ function App() {
         setHostEditorState={setHostEditorState} setLocalEditorOpen={setLocalEditorOpen}
         setEditingKey={setEditingKey} setKeyManagerOpen={setKeyManagerOpen} logout={logout}
         keyManagerOpen={keyManagerOpen} editingKey={editingKey}
-        createKey={createKey} updateKey={updateKey} deleteKey={deleteKey}
+        createKey={createKey} updateKey={updateKey} deleteKey={deleteKey} downloadKey={downloadKey}
         hostEditorState={hostEditorState} createHost={createHost} updateHost={updateHost}
         deleteHost={deleteHost} setNotification={setNotification}
         confirmModal={confirmModal} handleConfirmModal={handleConfirmModal} setConfirmModal={setConfirmModal}

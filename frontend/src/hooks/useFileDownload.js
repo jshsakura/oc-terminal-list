@@ -9,7 +9,7 @@ const checkAborted = (signal) => {
   if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
 };
 
-const filenameFromDisposition = (header, defaultName) => {
+export const filenameFromDisposition = (header, defaultName) => {
   const utf8 = /filename\*=UTF-8''([^;]+)/i.exec(header || '');
   if (utf8) {
     try { return decodeURIComponent(utf8[1]); } catch { /* Fall back to the plain filename. */ }
@@ -17,7 +17,7 @@ const filenameFromDisposition = (header, defaultName) => {
   return /filename="?([^";]+)"?/i.exec(header || '')?.[1] || defaultName;
 };
 
-const triggerDownload = (url, filename) => {
+export const triggerDownload = (url, filename) => {
   const anchor = document.createElement('a');
   anchor.href = url;
   anchor.download = filename;

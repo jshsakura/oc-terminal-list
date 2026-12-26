@@ -66,6 +66,12 @@ class SshKeyCreateRequest(BaseModel):
     public_key: str | None = None
 
 
+class SshKeyDownloadRequest(BaseModel):
+    # 세션을 훔친 쪽이 키 파일까지 들고 가지 못하게 본인 확인을 다시 받는다.
+    password: str
+    otp_code: str | None = None  # OTP 를 켠 계정만 필요
+
+
 class SshKeyUpdateRequest(BaseModel):
     # 모든 필드 옵셔널. private_key 가 비어있으면 기존 키 유지 (보안: 평문 노출 방지를 위한 write-once 정책 유지).
     name: str | None = None

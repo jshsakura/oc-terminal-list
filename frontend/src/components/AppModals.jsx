@@ -44,7 +44,7 @@ export default function AppModals({
   hosts, sshKeys, refreshHosts,
   setHostEditorState, setLocalEditorOpen, setEditingKey, setKeyManagerOpen, logout,
   // ssh key manager
-  keyManagerOpen, editingKey, createKey, updateKey, deleteKey,
+  keyManagerOpen, editingKey, createKey, updateKey, deleteKey, downloadKey,
   // host editor
   hostEditorState, createHost, updateHost, deleteHost, setNotification,
   // confirm / notification
@@ -112,6 +112,7 @@ export default function AppModals({
           onAdd={createKey}
           onUpdate={updateKey}
           onDelete={deleteKey}
+          onDownload={downloadKey}
           initialEditKey={editingKey}
           t={t}
           language={settings.language}

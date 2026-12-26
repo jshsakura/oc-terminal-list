@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { authHeaders } from '../utils/auth';
+import { filenameFromDisposition, triggerDownload } from './useFileDownload';
+
+const DEFAULT_KEY_FILENAME = 'ssh-key';
+const BLOB_URL_RELEASE_MS = 1000;
 
 const useSshKeys = (isAuthenticated) => {
   const [keys, setKeys] = useState([]);
@@ -62,7 +66,23 @@ const useSshKeys = (isAuthenticated) => {
     await refresh();
   };
 
-  return { keys, loading, refresh, createKey, updateKey, deleteKey };
+  // 저장한 개인 키를 파일로 받는다. 서버가 비밀번호(OTP 를 켰다면 코드까지)를 다시 확인한다.
+  const downloadKey = async (id, { password, otpCode }) => {
+    const res = await fetch(`/api/ssh-keys/${id}/download`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ password, otp_code: otpCode || null }),
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body.detail || 'Failed to download key');
+    }
+    const url = URL.createObjectURL(await res.blob());
+    triggerDownload(url, filenameFromDisposition(res.headers.get('content-disposition'), DEFAULT_KEY_FILENAME));
+    setTimeout(() => URL.revokeObjectURL(url), BLOB_URL_RELEASE_MS);
+  };
+
+  return { keys, loading, refresh, createKey, updateKey, deleteKey, downloadKey };
 };
 
 export default useSshKeys;
